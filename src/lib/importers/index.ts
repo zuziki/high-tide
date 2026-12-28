@@ -6,8 +6,10 @@ import type {
 } from '../../types/astro';
 import { approximateTimezoneFromLon, lookupCityBestEffort } from '../geo/cities';
 
+export { parseSfchtDatabase } from './sfcht';
+
 export interface ImportSummary {
-  format: 'csv' | 'json' | 'aaf' | 'adb_xml';
+  format: 'csv' | 'json' | 'aaf' | 'adb_xml' | 'sfcht';
   charts: ChartRecord[];
   unknownTimeCount: number;
   skippedRows: number;
@@ -319,7 +321,10 @@ export function parseJsonDatabase(text: string): ImportSummary {
     const explicitCert = item.certainty as BirthTimeCertainty | undefined;
     const mapped = roddenToCertainty(roddenRaw, Boolean(birthTime));
     const certainty: BirthTimeCertainty =
-      explicitCert === 'exact' || explicitCert === 'approx' || explicitCert === 'unknown'
+      explicitCert === 'exact' ||
+      explicitCert === 'rounded_5m' ||
+      explicitCert === 'approx' ||
+      explicitCert === 'unknown'
         ? explicitCert
         : mapped.certainty;
 

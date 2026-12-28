@@ -287,6 +287,13 @@ export function InspectorDrawer({
             <span>Approximate / unknown birth time — verify angle or Moon degree</span>
           </div>
         )}
+        {!selectedPin.uncertain &&
+          natal.chart.certainty === 'rounded_5m' &&
+          selectedPin.involvedBodies.some((b) => BODY_META[b].isAngle) && (
+            <div className="badge badge-neutral" style={{ alignSelf: 'flex-start', padding: '3px 8px' }}>
+              <span>5-min rounded birth time · ~1.2° angle margin</span>
+            </div>
+          )}
       </div>
 
       {/* Curate for Export Action */}

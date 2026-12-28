@@ -18,8 +18,8 @@ A focused, 100% client-side astrological timing instrument that silences routine
   - One-click **Active Time Lord (Annual Profection)** filter
   - Exposed calculation settings (**Tropical/Sidereal**, **True/Mean Node**, **Whole Sign/Placidus**)
 - **Dual Chart Entry & Local Library (IndexedDB):**
-  - Fast manual birth entry with offline 7,300+ city autocomplete & inline **Birth-Time Certainty** (`Exact` / `Approx ±15m` / `Unknown`)
-  - Client-side database import for **CSV** (with interactive column mapper), **JSON**, **AAF**, and **Astro-Databank / Astro.com XML**, with automatic **Rodden Rating** (`AA/A/B/C/DD/X`) → certainty mapping
+  - Fast manual birth entry with worldwide GeoNames city atlas (with offline fallback) & inline **Birth-Time Certainty** (`Exact` / `Rounded ±5m` / `Approx ±15m+` / `Unknown`)
+  - Client-side database import for **Astro Gold / Solar Fire (`.SFcht`)**, **CSV** (with interactive column mapper), **JSON**, **AAF**, and **Astro-Databank / Astro.com XML**, with automatic **Rodden Rating** (`AA/A/B/C/DD/X`) → certainty mapping
 - **Consultation Exports:**
   - Curated all-day `.ics` calendar export (starred windows only, with exact UTC/local peaks, pass #, release points, and 1-line personal notes)
   - Crisp 1-page `@media print` Year Ahead sheet

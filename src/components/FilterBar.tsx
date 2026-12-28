@@ -1,4 +1,6 @@
 import {
+  ChevronLeft,
+  ChevronRight,
   Compass,
   Crown,
   SlidersHorizontal,
@@ -14,6 +16,8 @@ import type {
 import { AYANAMSHA_J2000, BODY_META, SIGNS, ordinalHouse } from '../lib/astro/constants';
 
 interface FilterBarProps {
+  year: number;
+  onYearChange: (y: number) => void;
   filters: FilterState;
   onFiltersChange: (patch: Partial<FilterState>) => void;
   onOrbOverride: (key: keyof OrbConfig, value: number) => void;
@@ -28,6 +32,8 @@ interface FilterBarProps {
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export function FilterBar({
+  year,
+  onYearChange,
   filters,
   onFiltersChange,
   onOrbOverride,
@@ -51,9 +57,29 @@ export function FilterBar({
   return (
     <section className="filter-bar no-print" aria-label="Signal-to-noise filters and calculation settings">
       <div className="filter-row">
-        {/* Zoom level */}
+        {/* Unified Time Period & Zoom Navigation */}
         <div className="filter-group">
-          <span className="filter-label">Zoom</span>
+          <span className="filter-label">Period</span>
+          <div className="year-stepper" aria-label="Select year">
+            <button
+              id="prev-year-btn"
+              type="button"
+              onClick={() => onYearChange(year - 1)}
+              title="Previous year"
+            >
+              <ChevronLeft size={14} />
+            </button>
+            <span className="year-stepper-val">{year}</span>
+            <button
+              id="next-year-btn"
+              type="button"
+              onClick={() => onYearChange(year + 1)}
+              title="Next year"
+            >
+              <ChevronRight size={14} />
+            </button>
+          </div>
+
           <div className="segmented">
             {(['year', 'quarter', 'month'] as const).map((z) => (
               <button

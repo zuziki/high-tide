@@ -34,7 +34,7 @@ export function shortMidpoint(lonA: number, lonB: number): number {
 }
 
 function isBodyUncertain(body: BodyId, chartCertainty: NatalChartData['chart']['certainty']): boolean {
-  if (chartCertainty === 'exact') return false;
+  if (chartCertainty === 'exact' || chartCertainty === 'rounded_5m') return false;
   if (BODY_META[body].isAngle) return true;
   if (body === 'moon' && chartCertainty === 'unknown') return true;
   return false;

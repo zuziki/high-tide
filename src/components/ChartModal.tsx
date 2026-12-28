@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -6,6 +6,7 @@ import {
   Download,
   Edit3,
   FolderUp,
+  Loader2,
   MapPin,
   Plus,
   Search,
@@ -14,7 +15,11 @@ import {
   X,
 } from 'lucide-react';
 import type { BirthTimeCertainty, ChartRecord, RoddenRating } from '../types/astro';
-import { searchCities, type CityMatch } from '../lib/geo/cities';
+import {
+  searchCities,
+  searchCitiesWorldwide,
+  type CityMatch,
+} from '../lib/geo/cities';
 import {
   detectImportFormat,
   inspectCsv,
@@ -22,6 +27,7 @@ import {
   parseAdbXmlDatabase,
   parseCsvWithMapping,
   parseJsonDatabase,
+  parseSfchtDatabase,
   type CsvColumnMapping,
   type CsvPreview,
   type ImportSummary,
@@ -44,6 +50,29 @@ interface ChartModalProps {
 }
 
 type TabId = 'library' | 'manual' | 'import';
+
+function formatCertaintyBadge(c: ChartRecord): { label: string; cls: string; warn: boolean } {
+  const warn = c.certainty === 'approx' || c.certainty === 'unknown';
+  const baseLabel =
+    c.certainty === 'exact'
+      ? 'exact'
+      : c.certainty === 'rounded_5m'
+        ? '±5m'
+        : c.certainty === 'approx'
+          ? 'approx ±15m'
+          : 'no time';
+
+  return {
+    label: c.roddenRating ? `Rodden ${c.roddenRating} · ${baseLabel}` : baseLabel,
+    cls:
+      c.certainty === 'exact'
+        ? 'badge-exact'
+        : c.certainty === 'rounded_5m'
+          ? 'badge-neutral'
+          : 'badge-approx',
+    warn,
+  };
+}
 
 export function ChartModal({
   charts,
@@ -69,6 +98,8 @@ export function ChartModal({
   const [roddenRating, setRoddenRating] = useState<RoddenRating>('');
   const [cityQuery, setCityQuery] = useState('');
   const [citySuggestions, setCitySuggestions] = useState<CityMatch[]>([]);
+  const [citySearching, setCitySearching] = useState(false);
+  const [cityMenuOpen, setCityMenuOpen] = useState(false);
   const [city, setCity] = useState('');
   const [country, setCountry] = useState('');
   const [latitude, setLatitude] = useState('50.0755');
@@ -88,6 +119,33 @@ export function ChartModal({
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
   const [importError, setImportError] = useState('');
   const [importResultMsg, setImportResultMsg] = useState('');
+
+  // Debounced full worldwide GeoNames city search (async external sync only)
+  useEffect(() => {
+    const trimmed = cityQuery.trim();
+    if (!cityMenuOpen || trimmed.length < 2) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setCitySearching(true);
+      try {
+        const matches = await searchCitiesWorldwide(trimmed, 12, controller.signal);
+        if (!controller.signal.aborted) {
+          setCitySuggestions(matches);
+          setCitySearching(false);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setCitySearching(false);
+        }
+      }
+    }, 220);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [cityQuery, cityMenuOpen]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>(['All']);
@@ -119,7 +177,8 @@ export function ChartModal({
     setCertainty(chart.certainty);
     setRoddenRating(chart.roddenRating ?? '');
     setCity(chart.city);
-    setCityQuery(chart.city);
+    setCityQuery(chart.country ? `${chart.city}, ${chart.country}` : chart.city);
+    setCityMenuOpen(false);
     setCountry(chart.country ?? '');
     setLatitude(String(chart.latitude));
     setLongitude(String(chart.longitude));
@@ -138,6 +197,8 @@ export function ChartModal({
     setRoddenRating('');
     setCity('');
     setCityQuery('');
+    setCityMenuOpen(false);
+    setCitySuggestions([]);
     setCountry('');
     setLatitude('50.0755');
     setLongitude('14.4378');
@@ -149,7 +210,15 @@ export function ChartModal({
   const handleCityInput = (val: string) => {
     setCityQuery(val);
     setCity(val);
-    setCitySuggestions(searchCities(val, 8));
+    const trimmed = val.trim();
+    if (trimmed.length < 2) {
+      setCityMenuOpen(false);
+      setCitySuggestions([]);
+      setCitySearching(false);
+    } else {
+      setCityMenuOpen(true);
+      setCitySuggestions(searchCities(trimmed, 10));
+    }
   };
 
   const pickCity = (match: CityMatch) => {
@@ -159,6 +228,7 @@ export function ChartModal({
     setLatitude(match.latitude.toFixed(4));
     setLongitude(match.longitude.toFixed(4));
     setTimezone(match.timezone);
+    setCityMenuOpen(false);
     setCitySuggestions([]);
   };
 
@@ -243,6 +313,16 @@ export function ChartModal({
     setImportFilename(file.name);
 
     try {
+      // Handle binary Solar Fire / Astro Gold .SFcht files directly
+      if (file.name.toLowerCase().endsWith('.sfcht')) {
+        const buffer = await file.arrayBuffer();
+        const summary = parseSfchtDatabase(buffer, file.name);
+        const derivedTag = summary.charts[0]?.tags[0] || 'Astro Gold';
+        setImportTag(derivedTag);
+        setImportSummary(summary);
+        return;
+      }
+
       const text = await file.text();
       setRawImportText(text);
       const format = detectImportFormat(file.name, text);
@@ -432,20 +512,15 @@ export function ChartModal({
                 ) : (
                   filteredCharts.map((c) => {
                     const isActive = c.id === activeChartId;
+                    const cert = formatCertaintyBadge(c);
                     return (
                       <div key={c.id} className={`library-row ${isActive ? 'is-active' : ''}`}>
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                             <strong style={{ fontSize: 13.5 }}>{c.name}</strong>
-                            <span
-                              className={`badge ${
-                                c.certainty === 'exact' ? 'badge-exact' : 'badge-approx'
-                              }`}
-                            >
-                              {c.certainty !== 'exact' && <AlertTriangle size={10} />}
-                              {c.roddenRating
-                                ? `Rodden ${c.roddenRating} · ${c.certainty}`
-                                : c.certainty}
+                            <span className={`badge ${cert.cls}`}>
+                              {cert.warn && <AlertTriangle size={10} />}
+                              {cert.label}
                             </span>
                             {c.tags.map((t) => (
                               <span key={t} className="badge badge-neutral">
@@ -561,38 +636,51 @@ export function ChartModal({
                       aria-label="Birth time certainty"
                     >
                       <option value="exact">Exact</option>
-                      <option value="approx">Approx (±15m)</option>
+                      <option value="rounded_5m">Rounded (±5m)</option>
+                      <option value="approx">Approx (±15m+)</option>
                       <option value="unknown">Unknown</option>
                     </select>
                   </div>
                 </div>
               </div>
 
-              {/* Offline City Autocomplete */}
+              {/* Worldwide GeoNames City Autocomplete (with offline fallback) */}
               <div className="field-stack city-dropdown">
-                <label htmlFor="m-city">
-                  <MapPin size={11} style={{ verticalAlign: '-1px', marginRight: 4 }} />
-                  Birth City (Offline Autocomplete — 7,300+ cities)
+                <label htmlFor="m-city" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span>
+                    <MapPin size={11} style={{ verticalAlign: '-1px', marginRight: 4 }} />
+                    Birth City (Worldwide GeoNames Atlas)
+                  </span>
+                  {citySearching && (
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <Loader2 size={11} style={{ animation: 'spin 1s linear infinite' }} />
+                      Searching…
+                    </span>
+                  )}
                 </label>
                 <input
                   id="m-city"
                   type="text"
                   className="input"
-                  placeholder="Start typing city name, e.g. Prague, New York, Zurich..."
+                  placeholder="Type any town or city worldwide, e.g. Kroměříž, Písek, Sedona, Zurich..."
                   value={cityQuery}
+                  onFocus={() => {
+                    if (cityQuery.trim().length >= 2) setCityMenuOpen(true);
+                  }}
                   onChange={(e) => handleCityInput(e.target.value)}
+                  autoComplete="off"
                 />
-                {citySuggestions.length > 0 && (
+                {cityMenuOpen && citySuggestions.length > 0 && (
                   <div className="city-results">
                     {citySuggestions.map((m, idx) => (
                       <button
-                        key={`${m.city}-${m.latitude}-${idx}`}
+                        key={`${m.city}-${m.latitude.toFixed(3)}-${m.longitude.toFixed(3)}-${idx}`}
                         type="button"
                         className="city-result-item"
                         onClick={() => pickCity(m)}
                       >
                         <span>{m.displayLabel}</span>
-                        <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                        <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)', marginLeft: 8, flexShrink: 0 }}>
                           {m.timezone}
                         </span>
                       </button>
@@ -697,12 +785,11 @@ export function ChartModal({
                   Drop a chart database here, or choose a file
                 </strong>
                 <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  Supports <strong>CSV</strong> (with column mapper), <strong>JSON</strong>,{' '}
-                  <strong>AAF</strong> (Astrological Exchange), and{' '}
-                  <strong>Astro-Databank / Astro.com XML</strong>.
+                  Supports <strong>Astro Gold / Solar Fire (.SFcht)</strong>, <strong>CSV</strong> (with column mapper),{' '}
+                  <strong>JSON</strong>, <strong>AAF</strong>, and <strong>Astro-Databank / Astro.com XML</strong>.
                 </span>
                 <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  Rodden ratings (AA/A/B/C/DD/X) automatically set Birth-Time Certainty · Parsed 100% locally.
+                  Rodden ratings (AA/A/B/C/DD/X) automatically map Birth-Time Certainty · Parsed 100% locally in your browser.
                 </span>
                 <button
                   type="button"
@@ -715,7 +802,7 @@ export function ChartModal({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".csv,.json,.aaf,.xml,.txt"
+                  accept=".sfcht,.SFcht,.csv,.json,.aaf,.xml,.txt"
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
@@ -801,6 +888,19 @@ export function ChartModal({
                       {importSummary.unknownTimeCount} unknown time · {importSummary.skippedRows} skipped
                     </span>
                   </div>
+
+                  {importSummary.charts.length > 0 && (
+                    <div className="mono" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                      Preview:{' '}
+                      {importSummary.charts
+                        .slice(0, 4)
+                        .map((c) => `${c.name} (${c.birthDate})`)
+                        .join(' · ')}
+                      {importSummary.charts.length > 4
+                        ? ` · +${importSummary.charts.length - 4} more`
+                        : ''}
+                    </div>
+                  )}
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <label htmlFor="import-tag-input" style={{ fontSize: 12, fontWeight: 500 }}>

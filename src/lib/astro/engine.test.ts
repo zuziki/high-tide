@@ -16,6 +16,7 @@ import {
   inspectCsv,
   parseAafDatabase,
   parseCsvWithMapping,
+  parseSfchtDatabase,
   roddenToCertainty,
 } from '../importers';
 import { generateCuratedIcs } from '../export/ics';
@@ -178,5 +179,76 @@ Marie Curie,1867-11-07,12:00,Warsaw,AA`;
     expect(aafRes.charts[0].birthDate).toBe('1875-07-26');
     expect(aafRes.charts[0].certainty).toBe('exact');
     expect(aafRes.charts[0].roddenRating).toBe('AA');
+  });
+
+  it('parses binary Astro Gold / Solar Fire .SFcht files with UTF-8 diacritics and +West inversion', () => {
+    const encoder = new TextEncoder();
+    const noteBytes = encoder.encode('Rodden Rating: A · Hospital record');
+    const totalLen = 86 + 296 + 4 + noteBytes.length;
+    const buf = new ArrayBuffer(totalLen);
+    const bytes = new Uint8Array(buf);
+    const view = new DataView(buf);
+
+    // Header: version 6, count 1
+    view.setUint16(0, 6, true);
+    view.setUint16(82, 1, true);
+
+    // Main record at byte 86
+    const base = 86;
+    view.setUint16(base, 0x0101, true);
+    bytes.set(encoder.encode('Jan Novák'), base + 2);
+    bytes.set(encoder.encode('Kroměříž'), base + 52);
+    bytes.set(encoder.encode('Czechia'), base + 72);
+    // Solar Fire stores +West: 17.3931°E is stored as -17.3931
+    view.setFloat32(base + 92, -17.3931, true);
+    view.setFloat32(base + 96, 49.2979, true);
+    view.setInt16(base + 100, 1988, true);
+    bytes[base + 102] = 5;
+    bytes[base + 103] = 20;
+    bytes[base + 104] = 14;
+    bytes[base + 105] = 25;
+    bytes[base + 106] = 0;
+    // Solar Fire stores +West timezone hours: UTC+2 is stored as -2.0
+    view.setFloat32(base + 107, -2.0, true);
+    bytes.set(encoder.encode('CEST'), base + 111);
+    view.setUint32(base + 292, 0, true);
+
+    // Main notes block
+    view.setUint32(base + 296, noteBytes.length, true);
+    bytes.set(noteBytes, base + 300);
+
+    const summary = parseSfchtDatabase(buf, 'Clients.SFcht');
+    expect(summary.format).toBe('sfcht');
+    expect(summary.charts).toHaveLength(1);
+    const c = summary.charts[0];
+    expect(c.name).toBe('Jan Novák');
+    expect(c.city).toBe('Kroměříž');
+    expect(c.birthDate).toBe('1988-05-20');
+    expect(c.birthTime).toBe('14:25');
+    expect(c.longitude).toBeCloseTo(17.3931, 3);
+    expect(c.latitude).toBeCloseTo(49.2979, 3);
+    expect(c.timezone).toBe('UTC+02:00');
+    expect(c.roddenRating).toBe('A');
+    expect(c.certainty).toBe('exact');
+    expect(c.tags).toContain('Clients');
+  });
+
+  it('treats rounded_5m charts as non-warning certainty without flagging pins uncertain', () => {
+    const roundedChart = {
+      ...STARTER_CHARTS[0],
+      id: 'test-rounded-5m',
+      certainty: 'rounded_5m' as const,
+    };
+    const res = computeTimeline(roundedChart, {
+      year: 2026,
+      orbs: ORB_PRESETS.standard,
+      settings: DEFAULT_CALC_SETTINGS,
+      includeGrandTrine: false,
+      includeProgressions: false,
+      includeEclipses: true,
+      includeStations: true,
+      includeTransitingMoon: false,
+    });
+    expect(res.pins.every((p) => p.uncertain === false)).toBe(true);
   });
 });

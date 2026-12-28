@@ -322,11 +322,6 @@ export function App() {
     <div className="app-shell">
       <Header
         activeChart={activeChart}
-        year={year}
-        onYearChange={(y) => {
-          setYear(y);
-          setSelectedPinId(null);
-        }}
         orbPreset={filters.orbPreset}
         onOrbPresetChange={handleOrbPresetChange}
         starredCount={starredCount}
@@ -338,6 +333,11 @@ export function App() {
       />
 
       <FilterBar
+        year={year}
+        onYearChange={(y) => {
+          setYear(y);
+          setSelectedPinId(null);
+        }}
         filters={filters}
         onFiltersChange={handleFiltersChange}
         onOrbOverride={handleOrbOverride}
@@ -346,7 +346,9 @@ export function App() {
         profection={timeline.profection}
         showAdvanced={showAdvanced}
         onToggleAdvanced={() => setShowAdvanced((s) => !s)}
-        isUncertainChart={activeChart.certainty !== 'exact'}
+        isUncertainChart={
+          activeChart.certainty === 'approx' || activeChart.certainty === 'unknown'
+        }
       />
 
       <div className="workspace no-print">

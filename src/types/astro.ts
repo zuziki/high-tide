@@ -16,7 +16,7 @@ export type AngleId = 'asc' | 'mc' | 'dsc' | 'ic';
 
 export type BodyId = PlanetId | AngleId;
 
-export type BirthTimeCertainty = 'exact' | 'approx' | 'unknown';
+export type BirthTimeCertainty = 'exact' | 'rounded_5m' | 'approx' | 'unknown';
 
 export type RoddenRating = 'AA' | 'A' | 'B' | 'C' | 'DD' | 'X' | '';
 

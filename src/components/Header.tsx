@@ -1,7 +1,5 @@
 import {
   AlertTriangle,
-  ChevronLeft,
-  ChevronRight,
   Download,
   Moon,
   Printer,
@@ -12,8 +10,6 @@ import type { ChartRecord, OrbPresetId } from '../types/astro';
 
 interface HeaderProps {
   activeChart: ChartRecord;
-  year: number;
-  onYearChange: (y: number) => void;
   orbPreset: OrbPresetId;
   onOrbPresetChange: (preset: Exclude<OrbPresetId, 'custom'>) => void;
   starredCount: number;
@@ -26,8 +22,6 @@ interface HeaderProps {
 
 export function Header({
   activeChart,
-  year,
-  onYearChange,
   orbPreset,
   onOrbPresetChange,
   starredCount,
@@ -37,16 +31,30 @@ export function Header({
   onOpenExportModal,
   onPrintSheet,
 }: HeaderProps) {
+  const isWarningCertainty =
+    activeChart.certainty === 'approx' || activeChart.certainty === 'unknown';
+
   const certaintyLabel =
     activeChart.certainty === 'exact'
       ? activeChart.roddenRating
         ? `Rodden ${activeChart.roddenRating}`
         : 'Exact'
-      : activeChart.certainty === 'approx'
+      : activeChart.certainty === 'rounded_5m'
         ? activeChart.roddenRating
-          ? `Approx · ${activeChart.roddenRating}`
-          : 'Approx ±15m'
-        : 'No Birth Time';
+          ? `±5m · ${activeChart.roddenRating}`
+          : '±5m'
+        : activeChart.certainty === 'approx'
+          ? activeChart.roddenRating
+            ? `Approx · ${activeChart.roddenRating}`
+            : 'Approx ±15m'
+          : 'No Birth Time';
+
+  const badgeClass =
+    activeChart.certainty === 'exact'
+      ? 'badge-exact'
+      : activeChart.certainty === 'rounded_5m'
+        ? 'badge-neutral'
+        : 'badge-approx';
 
   return (
     <header className="app-header no-print">
@@ -100,35 +108,11 @@ export function Header({
                 : ' · time unknown'}
             </span>
           </div>
-          <span
-            className={`badge ${
-              activeChart.certainty === 'exact' ? 'badge-exact' : 'badge-approx'
-            }`}
-          >
-            {activeChart.certainty !== 'exact' && <AlertTriangle size={10} />}
+          <span className={`badge ${badgeClass}`}>
+            {isWarningCertainty && <AlertTriangle size={10} />}
             {certaintyLabel}
           </span>
         </button>
-
-        <div className="year-stepper" aria-label="Select year">
-          <button
-            id="prev-year-btn"
-            type="button"
-            onClick={() => onYearChange(year - 1)}
-            title="Previous year"
-          >
-            <ChevronLeft size={15} />
-          </button>
-          <span className="year-stepper-val">{year}</span>
-          <button
-            id="next-year-btn"
-            type="button"
-            onClick={() => onYearChange(year + 1)}
-            title="Next year"
-          >
-            <ChevronRight size={15} />
-          </button>
-        </div>
 
         <div className="segmented" role="group" aria-label="Orb strictness preset">
           {(['razor', 'standard', 'research'] as const).map((preset) => (

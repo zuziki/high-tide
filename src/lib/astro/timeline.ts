@@ -1066,7 +1066,8 @@ export function computeTimeline(
             const bandId = `band-prog-${pBody}-${asp}-${nBody}`;
             const pUncertain =
               (pBody === 'moon' && natal.chart.certainty === 'unknown') ||
-              (BODY_META[nBody].isAngle && natal.chart.certainty !== 'exact');
+              (BODY_META[nBody].isAngle &&
+                (natal.chart.certainty === 'approx' || natal.chart.certainty === 'unknown'));
 
             ensureBand({
               id: bandId,
