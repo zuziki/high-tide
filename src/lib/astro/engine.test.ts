@@ -357,4 +357,63 @@ Marie Curie,1867-11-07,12:00,Warsaw,AA`;
     expect(res.sensitivePoints.some((sp) => sp.bodyId === 'chiron')).toBe(true);
     expect(res.pins.some((p) => p.headline.includes('Chiron Return'))).toBe(true);
   });
+
+  it('defaults to Placidus and computes accurate Koch and Equal house cusps', () => {
+    expect(DEFAULT_CALC_SETTINGS.houseSystem).toBe('placidus');
+    const jung = STARTER_CHARTS.find((c) => c.id === 'sample-carl-jung')!;
+
+    const plac = computeNatalChart(jung, { ...DEFAULT_CALC_SETTINGS, houseSystem: 'placidus' });
+    const koch = computeNatalChart(jung, { ...DEFAULT_CALC_SETTINGS, houseSystem: 'koch' });
+    const eq = computeNatalChart(jung, { ...DEFAULT_CALC_SETTINGS, houseSystem: 'equal' });
+
+    // ASC and MC must match across all house systems
+    expect(angularDistance(plac.bodies.asc.longitude, koch.bodies.asc.longitude)).toBeLessThan(0.001);
+    expect(angularDistance(plac.bodies.mc.longitude, koch.bodies.mc.longitude)).toBeLessThan(0.001);
+
+    // Equal houses must be spaced by exactly 30° from ASC
+    for (let i = 0; i < 12; i++) {
+      expect(angularDistance(eq.houseCusps[i], (eq.bodies.asc.longitude + i * 30) % 360)).toBeLessThan(0.01);
+    }
+
+    // Koch intermediate cusps must sit monotonically between MC -> ASC -> IC
+    expect(koch.houseCusps[0]).toBeCloseTo(koch.bodies.asc.longitude, 3);
+    expect(koch.houseCusps[9]).toBeCloseTo(koch.bodies.mc.longitude, 3);
+    expect(angularDistance(koch.houseCusps[10], koch.houseCusps[9])).toBeGreaterThan(10);
+    expect(angularDistance(koch.houseCusps[11], koch.houseCusps[0])).toBeGreaterThan(10);
+  });
+
+  it('detects April 2026 Transiting Venus ☌ Uranus conjunction on Natal Chiron', () => {
+    // Born ~Aug 1983: natal Chiron sits near ~2° Gemini / late Taurus, matching April 24, 2026 Venus ☌ Uranus (~29°51' Taurus)
+    const chart1983 = {
+      ...STARTER_CHARTS[0],
+      id: 'test-venus-uranus-chiron',
+      name: 'Chiron Late Taurus Test',
+      birthDate: '1983-06-15',
+      birthTime: '12:00',
+      certainty: 'exact' as const,
+    };
+
+    const res = computeTimeline(chart1983, {
+      year: 2026,
+      orbs: ORB_PRESETS.standard,
+      settings: DEFAULT_CALC_SETTINGS,
+      includeGrandTrine: false,
+      includeProgressions: false,
+      includeEclipses: false,
+      includeStations: false,
+      includeTransitConjunctions: true,
+      includeOuterHardTransits: true,
+      includeChiron: true,
+      includeTransitingMoon: false,
+    });
+
+    const venUra = res.pins.find(
+      (p) =>
+        p.category === 'transit_conjunction' &&
+        p.headline.includes('Venus') &&
+        p.headline.includes('Uranus') &&
+        p.headline.includes('Chiron')
+    );
+    expect(venUra).toBeDefined();
+  });
 });

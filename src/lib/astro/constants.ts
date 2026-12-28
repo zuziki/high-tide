@@ -100,7 +100,7 @@ export const DEFAULT_CALC_SETTINGS: CalcSettings = {
   zodiac: 'tropical',
   ayanamsha: 'lahiri',
   nodeMode: 'true',
-  houseSystem: 'whole_sign',
+  houseSystem: 'placidus',
 };
 
 export const ORB_PRESETS: Record<Exclude<OrbPresetId, 'custom'>, OrbConfig> = {

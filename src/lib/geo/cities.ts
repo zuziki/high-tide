@@ -1,5 +1,3 @@
-import cityTimezones from 'city-timezones';
-
 export interface CityMatch {
   city: string;
   province: string;
@@ -35,7 +33,10 @@ interface OpenMeteoGeoResult {
   population?: number;
 }
 
-let cachedCities: (CityMatch & { normCity: string; normFull: string })[] | null = null;
+type IndexedCity = CityMatch & { normCity: string; normFull: string };
+
+let cachedCities: IndexedCity[] | null = null;
+let loadingPromise: Promise<IndexedCity[]> | null = null;
 const remoteCache = new Map<string, CityMatch[]>();
 
 function normalizeText(s: string): string {
@@ -46,44 +47,56 @@ function normalizeText(s: string): string {
     .trim();
 }
 
-function loadCityIndex(): (CityMatch & { normCity: string; normFull: string })[] {
+/**
+ * Lazily loads the 1.4 MB offline city-timezones dataset only when needed
+ * (opening ChartModal or importing a CSV/AAF without coordinates), keeping
+ * initial page load fast and lightweight.
+ */
+export async function preloadOfflineCities(): Promise<IndexedCity[]> {
   if (cachedCities) return cachedCities;
-  const raw = (cityTimezones.cityMapping ?? []) as RawCity[];
-  cachedCities = raw
-    .filter((c) => c.city && typeof c.lat === 'number' && typeof c.lng === 'number' && c.timezone)
-    .map((c) => {
-      const parts = [
-        c.city,
-        c.province && c.province !== c.city ? c.province : '',
-        c.country,
-      ].filter(Boolean);
-      const displayLabel = parts.join(', ');
-      return {
-        city: c.city,
-        province: c.province ?? '',
-        country: c.country,
-        latitude: Number(c.lat),
-        longitude: Number(c.lng),
-        timezone: c.timezone,
-        pop: Number(c.pop ?? 0),
-        displayLabel,
-        source: 'offline' as const,
-        normCity: normalizeText(c.city),
-        normFull: normalizeText(displayLabel),
-      };
-    })
-    .sort((a, b) => b.pop - a.pop);
-  return cachedCities;
+  if (!loadingPromise) {
+    loadingPromise = import('city-timezones').then((mod) => {
+      const ct = (mod.default ?? mod) as { cityMapping?: RawCity[] };
+      const raw = ct.cityMapping ?? [];
+      cachedCities = raw
+        .filter(
+          (c) => c.city && typeof c.lat === 'number' && typeof c.lng === 'number' && c.timezone
+        )
+        .map((c) => {
+          const parts = [
+            c.city,
+            c.province && c.province !== c.city ? c.province : '',
+            c.country,
+          ].filter(Boolean);
+          const displayLabel = parts.join(', ');
+          return {
+            city: c.city,
+            province: c.province ?? '',
+            country: c.country,
+            latitude: Number(c.lat),
+            longitude: Number(c.lng),
+            timezone: c.timezone,
+            pop: Number(c.pop ?? 0),
+            displayLabel,
+            source: 'offline' as const,
+            normCity: normalizeText(c.city),
+            normFull: normalizeText(displayLabel),
+          };
+        })
+        .sort((a, b) => b.pop - a.pop);
+      return cachedCities;
+    });
+  }
+  return loadingPromise;
 }
 
 /**
- * Instant diacritic-normalized offline city search (used for immediate suggestions,
- * offline mode, and batch CSV/AAF imports).
+ * Synchronous search against the offline index if already preloaded (returns [] before preload).
  */
 export function searchCities(query: string, limit = 10): CityMatch[] {
   const q = normalizeText(query);
-  if (q.length < 2) return [];
-  const all = loadCityIndex();
+  if (q.length < 2 || !cachedCities) return [];
+  const all = cachedCities;
   const tokens = q.split(/[\s,]+/).filter(Boolean);
   const first = tokens[0];
 
@@ -110,7 +123,7 @@ export function searchCities(query: string, limit = 10): CityMatch[] {
 /**
  * Full worldwide place search via Open-Meteo Geocoding API (backed by GeoNames,
  * covering towns, small cities, and villages globally with exact coordinates and IANA timezone).
- * Falls back cleanly to the offline index if offline or rate-limited.
+ * Falls back cleanly to the lazy-loaded offline index if offline or rate-limited.
  */
 export async function searchCitiesWorldwide(
   query: string,
@@ -124,11 +137,11 @@ export async function searchCitiesWorldwide(
   const cached = remoteCache.get(cacheKey);
   if (cached) return cached;
 
-  const offlineMatches = searchCities(trimmed, limit);
-
   try {
-    // Open-Meteo expects the place name; if the user typed "City, Country", search primary token and filter by country/region
-    const segments = trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+    const segments = trimmed
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
     const searchName = segments[0] || trimmed;
     const regionFilter = segments.length > 1 ? normalizeText(segments.slice(1).join(' ')) : '';
 
@@ -137,7 +150,10 @@ export async function searchCitiesWorldwide(
     )}&count=${regionFilter ? 25 : limit}&language=en&format=json`;
 
     const res = await fetch(url, { signal });
-    if (!res.ok) return offlineMatches;
+    if (!res.ok) {
+      await preloadOfflineCities();
+      return searchCities(trimmed, limit);
+    }
 
     const data = (await res.json()) as { results?: OpenMeteoGeoResult[] };
     const rawResults = data.results ?? [];
@@ -170,7 +186,7 @@ export async function searchCitiesWorldwide(
       }
     }
 
-    // Merge remote GeoNames results first, deduplicating any near-identical offline matches
+    const offlineMatches = searchCities(trimmed, limit);
     const merged: CityMatch[] = [...remoteMatches.slice(0, limit)];
     for (const off of offlineMatches) {
       if (merged.length >= limit) break;
@@ -188,13 +204,14 @@ export async function searchCitiesWorldwide(
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;
     }
-    return offlineMatches;
+    await preloadOfflineCities();
+    return searchCities(trimmed, limit);
   }
 }
 
 /**
  * Attempts to resolve a free-text city/place string (e.g. "Prague, Czechia" or "Vienna")
- * to coordinates and timezone offline.
+ * to coordinates and timezone offline (call preloadOfflineCities() first for best results).
  */
 export function lookupCityBestEffort(placeText: string): CityMatch | null {
   const cleaned = placeText.trim();

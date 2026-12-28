@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { BirthTimeCertainty, ChartRecord, RoddenRating } from '../types/astro';
 import {
+  preloadOfflineCities,
   searchCities,
   searchCitiesWorldwide,
   type CityMatch,
@@ -128,6 +129,11 @@ export function ChartModal({
     if (!m) return false;
     return parseInt(m[1], 10) % 5 === 0;
   };
+
+  // Warm the offline city atlas lazily once the Chart modal opens
+  useEffect(() => {
+    preloadOfflineCities().catch(() => {});
+  }, []);
 
   // Debounced full worldwide GeoNames city search (async external sync only)
   useEffect(() => {
@@ -334,6 +340,7 @@ export function ChartModal({
         return;
       }
 
+      await preloadOfflineCities();
       const text = await file.text();
       setRawImportText(text);
       const format = detectImportFormat(file.name, text);

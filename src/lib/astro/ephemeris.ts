@@ -282,12 +282,68 @@ export function computeAnglesAndHouses(
     houseCusps = computePlacidusCusps(ramcDeg, eps, lat, ascTrop, mcTrop).map((c) =>
       normalizeDeg(c - aya)
     );
-  } else {
+  } else if (settings.houseSystem === 'koch' && Math.abs(latitude) < 65.5) {
+    houseCusps = computeKochCusps(ramcDeg, eps, lat, ascTrop, mcTrop).map((c) =>
+      normalizeDeg(c - aya)
+    );
+  } else if (settings.houseSystem === 'equal') {
+    houseCusps = Array.from({ length: 12 }, (_, i) => normalizeDeg(asc + i * 30));
+  } else if (settings.houseSystem === 'whole_sign') {
     const ascSignStart = Math.floor(asc / 30) * 30;
     houseCusps = Array.from({ length: 12 }, (_, i) => normalizeDeg(ascSignStart + i * 30));
+  } else {
+    // Graceful polar fallback (|lat| >= 65.5°) to Equal houses
+    houseCusps = Array.from({ length: 12 }, (_, i) => normalizeDeg(asc + i * 30));
   }
 
   return { asc, mc, dsc, ic, houseCusps };
+}
+
+function computeKochCusps(
+  ramcDeg: number,
+  eps: number,
+  lat: number,
+  ascTrop: number,
+  mcTrop: number
+): number[] {
+  const declMc = Math.asin(Math.max(-1, Math.min(1, Math.sin(eps) * Math.sin(mcTrop * DEG2RAD))));
+  const tanProduct = Math.tan(lat) * Math.tan(declMc);
+  if (Math.abs(tanProduct) >= 0.9999) {
+    return Array.from({ length: 12 }, (_, i) => normalizeDeg(ascTrop + i * 30));
+  }
+
+  const adMcDeg = Math.asin(tanProduct) * RAD2DEG;
+  const dsa = 90 + adMcDeg;
+
+  const ascAtRamc = (rDeg: number): number => {
+    const r = normalizeDeg(rDeg) * DEG2RAD;
+    return normalizeDeg(
+      Math.atan2(
+        Math.cos(r),
+        -(Math.sin(r) * Math.cos(eps) + Math.tan(lat) * Math.sin(eps))
+      ) * RAD2DEG
+    );
+  };
+
+  const c11 = ascAtRamc(ramcDeg - (2 / 3) * dsa);
+  const c12 = ascAtRamc(ramcDeg - (1 / 3) * dsa);
+  const c2 = ascAtRamc(ramcDeg + (1 / 3) * dsa);
+  const c3 = ascAtRamc(ramcDeg + (2 / 3) * dsa);
+
+  return [
+    ascTrop,
+    c2,
+    c3,
+    normalizeDeg(mcTrop + 180),
+    normalizeDeg(c11 + 180),
+    normalizeDeg(c12 + 180),
+    normalizeDeg(ascTrop + 180),
+    normalizeDeg(c2 + 180),
+    normalizeDeg(c3 + 180),
+    mcTrop,
+    c11,
+    c12,
+  ];
 }
 
 function computePlacidusCusps(
@@ -343,7 +399,7 @@ function computePlacidusCusps(
 export function findHouseForDegree(
   deg: number,
   houseCusps: number[],
-  houseSystem: 'whole_sign' | 'placidus'
+  houseSystem: CalcSettings['houseSystem']
 ): number {
   const norm = normalizeDeg(deg);
   if (houseSystem === 'whole_sign') {

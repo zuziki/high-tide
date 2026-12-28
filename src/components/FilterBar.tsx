@@ -378,8 +378,10 @@ export function FilterBar({
                     })
                   }
                 >
-                  <option value="whole_sign">Whole Sign (default)</option>
-                  <option value="placidus">Placidus</option>
+                  <option value="placidus">Placidus (default)</option>
+                  <option value="koch">Koch</option>
+                  <option value="equal">Equal</option>
+                  <option value="whole_sign">Whole Sign</option>
                 </select>
               </div>
             </div>

@@ -24,7 +24,7 @@ export type RoddenRating = 'AA' | 'A' | 'B' | 'C' | 'DD' | 'X' | '';
 export type ZodiacSystem = 'tropical' | 'sidereal';
 export type AyanamshaId = 'lahiri' | 'fagan_bradley' | 'raman';
 export type NodeMode = 'true' | 'mean';
-export type HouseSystem = 'whole_sign' | 'placidus';
+export type HouseSystem = 'placidus' | 'koch' | 'equal' | 'whole_sign';
 
 export interface CalcSettings {
   zodiac: ZodiacSystem;

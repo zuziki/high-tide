@@ -45,8 +45,9 @@ import {
 const DAY_MS = 86_400_000;
 const PAD_DAYS = 95; // Lookaround padding so year-edge Rx passes still get accurate 1/3, 2/3, 3/3 numbering
 
-// Curated high-signal sky conjunction pairs (Outer-Outer, Mars-Outer, Venus-Mars)
-// Excludes routine annual Sun/Mercury conjunctions to keep signal razor sharp.
+// Curated high-signal sky conjunction pairs:
+// Outer–Outer, Mars–Outer, Venus–Outer, Sun–Outer, plus Venus–Mars, Sun–Mars, and Sun–Venus (cazimi).
+// Only surfaced when the conjunction lands in tight hard aspect to an active natal point.
 const SKY_CONJUNCTION_PAIRS: [PlanetId, PlanetId][] = [
   ['jupiter', 'saturn'],
   ['jupiter', 'uranus'],
@@ -63,7 +64,19 @@ const SKY_CONJUNCTION_PAIRS: [PlanetId, PlanetId][] = [
   ['mars', 'uranus'],
   ['mars', 'neptune'],
   ['mars', 'pluto'],
+  ['venus', 'jupiter'],
+  ['venus', 'saturn'],
+  ['venus', 'uranus'],
+  ['venus', 'neptune'],
+  ['venus', 'pluto'],
   ['venus', 'mars'],
+  ['sun', 'jupiter'],
+  ['sun', 'saturn'],
+  ['sun', 'uranus'],
+  ['sun', 'neptune'],
+  ['sun', 'pluto'],
+  ['sun', 'mars'],
+  ['sun', 'venus'],
 ];
 
 const HEAVY_OUTER_PLANETS: PlanetId[] = ['saturn', 'uranus', 'neptune', 'pluto'];
@@ -1283,19 +1296,22 @@ export function computeTimeline(
         const primary = natalHits[0];
 
         // Scan co-occurring transiting sky aspects to this exact conjunction degree (e.g. trine Pluto, square Nodes)
-        const coSkyBodies: PlanetId[] = [
-          'sun',
-          'moon',
-          'mercury',
-          'venus',
-          'mars',
-          'jupiter',
-          'saturn',
-          'uranus',
-          'neptune',
-          'pluto',
-          'northNode',
-        ].filter((b): b is PlanetId => b !== p1 && b !== p2);
+        const coSkyBodies: PlanetId[] = (
+          [
+            'sun',
+            'moon',
+            'mercury',
+            'venus',
+            'mars',
+            'jupiter',
+            'saturn',
+            'uranus',
+            'neptune',
+            'pluto',
+            'northNode',
+            ...(includeChiron ? (['chiron'] as PlanetId[]) : []),
+          ] as PlanetId[]
+        ).filter((b) => b !== p1 && b !== p2);
 
         const coSkyHits: { body: PlanetId; asp: number; orb: number }[] = [];
         for (const sb of coSkyBodies) {
@@ -1318,29 +1334,36 @@ export function computeTimeline(
         const p1Meta = BODY_META[p1];
         const p2Meta = BODY_META[p2];
         const targetMeta = BODY_META[primary.body];
+        const targetDisplay = primary.body === 'northNode' ? 'Nodal Axis' : targetMeta.name;
         const hitSummary = natalHits
           .slice(0, 2)
           .map((h) => `${ASPECT_NAMES[h.asp].glyph} Natal ${BODY_META[h.body].abbr}`)
           .join(', ');
 
-        const bandId = `band-tconj-${p1}_${p2}-${Math.round(win.exactMs / DAY_MS)}`;
+        // Stable bandId by (pair, target, aspect) so retrograde triple-pass conjunctions group on one band
+        const bandId = `band-tconj-${p1}_${p2}-${primary.body}-${primary.asp}`;
         const startUtc = new Date(Math.max(rangeStart.getTime(), win.startMs));
         const endUtc = new Date(Math.min(rangeEnd.getTime(), win.endMs));
-
-        ensureBand({
-          id: bandId,
-          kind: 'transit_conjunction',
-          title: `Transiting ${p1Meta.name} ☌ ${p2Meta.name} · ${formatDegree(conjLon)}`,
-          subtitle: `Hits ${hitSummary} · Tight orb ${formatOrb(primary.orb)}`,
-          startUtc,
-          endUtc,
-          sensitiveDegree: conjLon,
-          involvedBodies: Array.from(
-            new Set<BodyId>([p1, p2, ...natalHits.map((h) => h.body)])
-          ),
-          weight: 10,
-          uncertain: isUncertain,
-        });
+        const existingBand = bandMap.get(bandId);
+        if (existingBand) {
+          if (startUtc < existingBand.startUtc) existingBand.startUtc = startUtc;
+          if (endUtc > existingBand.endUtc) existingBand.endUtc = endUtc;
+        } else {
+          ensureBand({
+            id: bandId,
+            kind: 'transit_conjunction',
+            title: `Transiting ${p1Meta.name} ☌ ${p2Meta.name} · ${formatDegree(conjLon)}`,
+            subtitle: `Hits ${hitSummary} · Tight orb ${formatOrb(primary.orb)}`,
+            startUtc,
+            endUtc,
+            sensitiveDegree: conjLon,
+            involvedBodies: Array.from(
+              new Set<BodyId>([p1, p2, ...natalHits.map((h) => h.body)])
+            ),
+            weight: 10,
+            uncertain: isUncertain,
+          });
+        }
 
         const coSkyLine =
           coSkyHits.length > 0
@@ -1353,12 +1376,15 @@ export function computeTimeline(
                 .join(' · ')}`
             : null;
 
+        const p1Speed = getPlanetSpeed(p1, exactDate, settings);
+        const p2Speed = getPlanetSpeed(p2, exactDate, settings);
+
         allPinsWithPadding.push({
-          id: makePinId([bandId, 'conj']),
+          id: makePinId([bandId, 'conj', Math.round(win.exactMs / DAY_MS)]),
           bandId,
           groupKey: `${bandId}::conj`,
           category: 'transit_conjunction',
-          headline: `Transiting ${p1Meta.name} ☌ ${p2Meta.name} ${ASPECT_NAMES[primary.asp].name.toLowerCase()} Natal ${targetMeta.name}`,
+          headline: `Transiting ${p1Meta.name} ☌ ${p2Meta.name} ${ASPECT_NAMES[primary.asp].name.toLowerCase()} Natal ${targetDisplay}`,
           shortLabel: `${p1Meta.glyph}☌${p2Meta.glyph} ${ASPECT_NAMES[primary.asp].glyph} ${targetMeta.abbr}`,
           triggerBody: p1,
           targetBody: primary.body,
@@ -1370,7 +1396,7 @@ export function computeTimeline(
           exactUtc: exactDate,
           endUtc,
           tightestOrb: primary.orb,
-          isRetrograde: false,
+          isRetrograde: p1Speed < 0 || p2Speed < 0,
           weight:
             BODY_META[primary.body].isAngle || BODY_META[primary.body].isLuminary ? 10 : 9,
           uncertain: isUncertain,
@@ -1383,7 +1409,9 @@ export function computeTimeline(
             `Conjunction degree: ${formatDegree(conjLon)} (${p1Meta.abbr}–${p2Meta.abbr} orb ${formatOrb(win.tightestOrb)})`,
             ...natalHits.map(
               (h) =>
-                `Natal hit: ${ASPECT_NAMES[h.asp].name} Natal ${BODY_META[h.body].name} (${formatDegree(natal.bodies[h.body].longitude)}, orb ${formatOrb(h.orb)})`
+                `Natal hit: ${ASPECT_NAMES[h.asp].name} Natal ${
+                  h.body === 'northNode' ? 'Nodal Axis' : BODY_META[h.body].name
+                } (${formatDegree(natal.bodies[h.body].longitude)}, orb ${formatOrb(h.orb)})`
             ),
             ...(coSkyLine ? [coSkyLine] : []),
           ],
