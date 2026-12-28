@@ -1340,15 +1340,26 @@ export function computeTimeline(
           .map((h) => `${ASPECT_NAMES[h.asp].glyph} Natal ${BODY_META[h.body].abbr}`)
           .join(', ');
 
-        // Stable bandId by (pair, target, aspect) so retrograde triple-pass conjunctions group on one band
-        const bandId = `band-tconj-${p1}_${p2}-${primary.body}-${primary.asp}`;
         const startUtc = new Date(Math.max(rangeStart.getTime(), win.startMs));
         const endUtc = new Date(Math.min(rangeEnd.getTime(), win.endMs));
-        const existingBand = bandMap.get(bandId);
-        if (existingBand) {
-          if (startUtc < existingBand.startUtc) existingBand.startUtc = startUtc;
-          if (endUtc > existingBand.endUtc) existingBand.endUtc = endUtc;
+        const baseBandPrefix = `band-tconj-${p1}_${p2}-${primary.body}-${primary.asp}`;
+
+        // Only merge onto an existing band if within 120 days (true retrograde loop).
+        // Separate synodic cycles (e.g. Jan & Dec Venus ☌ Pluto ~10 months apart) stay separate crisp bands!
+        const nearbyBand = bands.find(
+          (b) =>
+            b.id.startsWith(`${baseBandPrefix}-`) &&
+            Math.abs(startUtc.getTime() - b.endUtc.getTime()) <= 120 * DAY_MS &&
+            Math.abs(endUtc.getTime() - b.startUtc.getTime()) <= 120 * DAY_MS
+        );
+
+        let bandId: string;
+        if (nearbyBand) {
+          bandId = nearbyBand.id;
+          if (startUtc < nearbyBand.startUtc) nearbyBand.startUtc = startUtc;
+          if (endUtc > nearbyBand.endUtc) nearbyBand.endUtc = endUtc;
         } else {
+          bandId = `${baseBandPrefix}-${Math.round(win.exactMs / DAY_MS)}`;
           ensureBand({
             id: bandId,
             kind: 'transit_conjunction',
