@@ -157,19 +157,31 @@ export function FilterBar({
 
         {/* Triggers Filter */}
         <div className="filter-group">
-          <span className="filter-label">Signal</span>
+          <span className="filter-label">Triggers</span>
           <div className="segmented">
             {[
-              { label: 'All', w: 1 },
-              { label: 'Major', w: 6 },
-              { label: 'Peak', w: 8 },
+              {
+                label: 'All',
+                w: 1,
+                tip: 'Show all triggering planets, including brief Mercury and Venus completions',
+              },
+              {
+                label: 'Sun/Mars+',
+                w: 6,
+                tip: 'Hide brief Mercury and Venus triggers; keep Sun, Mars, outer planets, stations, and eclipses',
+              },
+              {
+                label: 'Heavy only',
+                w: 9,
+                tip: 'Show only the heaviest events: eclipses, outer stations, release points, transit-to-transit conjunctions, and outer hard transits',
+              },
             ].map((opt) => (
               <button
                 key={opt.label}
                 type="button"
                 className={filters.minWeight === opt.w ? 'active' : ''}
                 onClick={() => onFiltersChange({ minWeight: opt.w })}
-                title={`Minimum trigger weight >= ${opt.w}`}
+                title={opt.tip}
               >
                 {opt.label}
               </button>
@@ -223,7 +235,7 @@ export function FilterBar({
           onClick={() =>
             onFiltersChange({ includeOuterHardTransits: !filters.includeOuterHardTransits })
           }
-          title="Saturn, Uranus, Neptune, or Pluto in exact conjunction/square/opposition to Sun, Moon, ASC, MC, or Chart Ruler"
+          title="Saturn, Uranus, Neptune, or Pluto in exact conjunction/square/opposition to personal planets, angles, or Chart Ruler (narrow with Targets toggle)"
         >
           Outer hard transits
         </button>

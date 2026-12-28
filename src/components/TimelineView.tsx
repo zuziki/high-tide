@@ -190,6 +190,17 @@ export function TimelineView({
 
   return (
     <main className="timeline-pane no-print">
+      <p
+        style={{
+          margin: 0,
+          fontSize: 12.5,
+          color: 'var(--text-secondary)',
+          lineHeight: 1.45,
+        }}
+      >
+        Isolates major natal configurations, eclipses, planetary stations, and tight outer transits in one chronological view—leaving out routine daily aspects.
+      </p>
+
       <div className="timeline-status-strip">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <span>
@@ -252,7 +263,7 @@ export function TimelineView({
                 display: 'inline-block',
               }}
             />
-            Eclipse
+            Eclipse / Transit ☌
           </span>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
             <span
@@ -272,10 +283,13 @@ export function TimelineView({
       <div className="timeline-card">
         {/* Top Convergence / Hotspot Density Strip */}
         <div className="hotspot-row">
-          <div className="hotspot-gutter">
+          <div
+            className="hotspot-gutter"
+            title="Shows weeks where multiple separate configurations converge within the same 7-day span. Click any bar to jump to its peak."
+          >
             <span className="hotspot-title">Convergence</span>
             <span className="mono" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-              7d tide
+              7-day clusters
             </span>
           </div>
           <div className="hotspot-track">
@@ -305,7 +319,7 @@ export function TimelineView({
                     height: `${heightPct}%`,
                   }}
                   onClick={() => handleHotspotClick(b)}
-                  title={`Week of ${labelDate}: ${b.pinCount} trigger(s) · Click to jump to peak`}
+                  title={`7-day window from ${labelDate}: ${b.pinCount} converging event(s) · Click to jump to peak`}
                   aria-label={`Peak week ${labelDate} with ${b.pinCount} triggers`}
                 />
               );
@@ -315,8 +329,11 @@ export function TimelineView({
 
         {/* Time Axis Row */}
         <div className="axis-row">
-          <div className="axis-gutter">
-            <span>Layer 1 · Setup Bands</span>
+          <div
+            className="axis-gutter"
+            title="Horizontal bands show the underlying configuration; pins mark the exact trigger dates."
+          >
+            <span>Setup Bands</span>
             <span className="mono" style={{ fontSize: 10 }}>
               {year}
             </span>

@@ -255,7 +255,7 @@ export function buildTimelineSvg(opts: TimelineSvgOptions): string {
     `<rect x="${padX}" y="${hsY + hotspotH - 10}" width="${width - padX * 2}" height="10" fill="${PALETTE.bg}" />`
   );
   out.push(
-    `<text x="${padX + 12}" y="${hsY + 23}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" letter-spacing="0.6" fill="${PALETTE.textSecondary}">CONVERGENCE · 7D TIDE</text>`
+    `<text x="${padX + 12}" y="${hsY + 23}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5" font-weight="600" letter-spacing="0.6" fill="${PALETTE.textSecondary}">CONVERGENCE · 7-DAY CLUSTERS</text>`
   );
 
   const maxScore = Math.max(12, ...hotspots.map((h) => h.score));
@@ -288,7 +288,7 @@ export function buildTimelineSvg(opts: TimelineSvgOptions): string {
     `<line x1="${padX}" y1="${axY + axisH}" x2="${width - padX}" y2="${axY + axisH}" stroke="${PALETTE.border}" stroke-width="1" />`
   );
   out.push(
-    `<text x="${padX + 12}" y="${axY + 17}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="600" letter-spacing="0.5" fill="${PALETTE.textMuted}">LAYER 1 · SETUP BANDS</text>`
+    `<text x="${padX + 12}" y="${axY + 17}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" font-weight="600" letter-spacing="0.5" fill="${PALETTE.textMuted}">SETUP BANDS</text>`
   );
 
   // Month gridlines & labels

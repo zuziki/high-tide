@@ -47,6 +47,14 @@ const DEFAULT_FILTERS: FilterState = {
   mutedBandIds: [],
 };
 
+function getInitialUrlParam(key: string): string | null {
+  try {
+    return new URLSearchParams(window.location.search).get(key);
+  } catch {
+    return null;
+  }
+}
+
 export function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = localStorage.getItem('high-tide-theme');
@@ -55,8 +63,23 @@ export function App() {
   });
 
   const [charts, setCharts] = useState<ChartRecord[]>(STARTER_CHARTS);
-  const [activeChartId, setActiveChartId] = useState<string>(STARTER_CHARTS[0].id);
-  const [year, setYear] = useState<number>(() => new Date().getUTCFullYear());
+  const [libraryReady, setLibraryReady] = useState(false);
+  const [activeChartId, setActiveChartId] = useState<string>(() => {
+    return (
+      getInitialUrlParam('chart') ||
+      localStorage.getItem('high-tide-active-chart') ||
+      STARTER_CHARTS[0].id
+    );
+  });
+  const [year, setYear] = useState<number>(() => {
+    const fromUrl = Number(getInitialUrlParam('year'));
+    if (Number.isInteger(fromUrl) && fromUrl >= 1800 && fromUrl <= 2200) return fromUrl;
+    const fromStorage = Number(localStorage.getItem('high-tide-active-year'));
+    if (Number.isInteger(fromStorage) && fromStorage >= 1800 && fromStorage <= 2200) {
+      return fromStorage;
+    }
+    return new Date().getUTCFullYear();
+  });
   const [calcSettings, setCalcSettings] = useState<CalcSettings>(DEFAULT_CALC_SETTINGS);
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [annotations, setAnnotations] = useState<Record<string, EventAnnotation>>({});
@@ -64,6 +87,22 @@ export function App() {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showChartModal, setShowChartModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+
+  const syncHistory = useCallback((chartId: string, yr: number, push = false) => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('chart', chartId);
+      url.searchParams.set('year', String(yr));
+      const state = { chartId, year: yr };
+      if (push) {
+        window.history.pushState(state, '', url.toString());
+      } else {
+        window.history.replaceState(state, '', url.toString());
+      }
+    } catch {
+      // Ignore history API restrictions
+    }
+  }, []);
 
   // Sync light/dark theme class on <html>
   useEffect(() => {
@@ -85,29 +124,60 @@ export function App() {
         if (!mounted) return;
         if (loadedCharts.length > 0) {
           setCharts(loadedCharts);
-          const lastId = localStorage.getItem('high-tide-active-chart');
-          const found = loadedCharts.find((c) => c.id === lastId);
-          setActiveChartId(found ? found.id : loadedCharts[0].id);
+          const wantedId =
+            getInitialUrlParam('chart') || localStorage.getItem('high-tide-active-chart');
+          const found = loadedCharts.find((c) => c.id === wantedId);
+          const resolvedId = found ? found.id : loadedCharts[0].id;
+          setActiveChartId(resolvedId);
+          localStorage.setItem('high-tide-active-chart', resolvedId);
+          syncHistory(resolvedId, year, false);
         }
         setCalcSettings(savedCalc);
       } catch {
         // Fallback to starter charts in memory if IndexedDB is unavailable
+      } finally {
+        if (mounted) setLibraryReady(true);
       }
     })();
     return () => {
       mounted = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Support browser Back / Forward navigation between previously opened charts & years
+  useEffect(() => {
+    const onPopState = () => {
+      const urlChart = getInitialUrlParam('chart');
+      const urlYear = Number(getInitialUrlParam('year'));
+      if (urlChart && charts.some((c) => c.id === urlChart)) {
+        setActiveChartId(urlChart);
+        setSelectedPinId(null);
+      }
+      if (Number.isInteger(urlYear) && urlYear >= 1800 && urlYear <= 2200) {
+        setYear(urlYear);
+        setSelectedPinId(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [charts]);
 
   const activeChart = useMemo(
     () => charts.find((c) => c.id === activeChartId) ?? charts[0] ?? STARTER_CHARTS[0],
     [charts, activeChartId]
   );
 
+  // Persist active chart & year only after IndexedDB library has loaded (prevents overwriting saved chart)
+  useEffect(() => {
+    if (!libraryReady) return;
+    localStorage.setItem('high-tide-active-chart', activeChart.id);
+    localStorage.setItem('high-tide-active-year', String(year));
+  }, [libraryReady, activeChart.id, year]);
+
   // Load starred pins & personal notes for the active chart
   useEffect(() => {
     let mounted = true;
-    localStorage.setItem('high-tide-active-chart', activeChart.id);
     (async () => {
       try {
         const map = await loadAnnotationsForChart(activeChart.id);
@@ -363,6 +433,7 @@ export function App() {
         onYearChange={(y) => {
           setYear(y);
           setSelectedPinId(null);
+          syncHistory(activeChart.id, y, true);
         }}
         filters={filters}
         onFiltersChange={handleFiltersChange}
@@ -428,6 +499,7 @@ export function App() {
             setActiveChartId(c.id);
             setSelectedPinId(null);
             setFilters((prev) => ({ ...prev, soloBandId: null, mutedBandIds: [] }));
+            syncHistory(c.id, year, true);
           }}
           onLibraryChanged={handleLibraryChanged}
           onClose={() => setShowChartModal(false)}

@@ -1386,13 +1386,13 @@ export function computeTimeline(
   }
 
   // =========================================================================
-  // E3. MAJOR OUTER-PLANET HARD TRANSITS (Saturn–Pluto 0°/90°/180° to Core Anchors)
+  // E3. MAJOR OUTER-PLANET HARD TRANSITS (Saturn–Pluto 0°/90°/180° to Personal Planets & Angles)
   //     Rendered with full 1/3 · 2/3 Rx · 3/3 retrograde pass grouping
   // =========================================================================
   if (includeOuterHardTransits) {
     const activeSet = new Set(getActiveNatalBodies(natal));
     const coreAnchors: BodyId[] = Array.from(
-      new Set<BodyId>(['sun', 'moon', 'asc', 'mc', natal.chartRuler])
+      new Set<BodyId>(['sun', 'moon', 'mercury', 'venus', 'mars', 'asc', 'mc', natal.chartRuler])
     ).filter((b) => activeSet.has(b));
 
     const outerOrbLimit = Math.min(orbs.station, orbs.hardAspect);
