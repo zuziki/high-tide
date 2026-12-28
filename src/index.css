@@ -880,6 +880,16 @@ button {
   border: 1px solid rgba(76, 109, 73, 0.3);
 }
 
+.setup-span.kind-transit_conjunction {
+  background: var(--accent-solar-soft);
+  border: 1px solid rgba(180, 108, 20, 0.36);
+}
+
+.setup-span.kind-outer_hard_transit {
+  background: var(--accent-lunar-soft);
+  border: 1px solid rgba(179, 69, 53, 0.28);
+}
+
 /* Retrograde Triple-Hit Pass Connector */
 .pass-arc-line {
   position: absolute;

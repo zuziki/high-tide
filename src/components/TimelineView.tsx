@@ -30,6 +30,8 @@ const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 
 function getPinColor(pin: TriggerPin): string {
   if (pin.category === 'release_activation') return 'var(--accent-tide)';
+  if (pin.category === 'transit_conjunction') return 'var(--accent-solar)';
+  if (pin.category === 'outer_hard_transit') return 'var(--accent-lunar)';
   if (pin.category === 'eclipse_hit' || pin.category === 'eclipse_echo_trigger') {
     return pin.eclipseKind?.startsWith('lunar') ? 'var(--accent-lunar)' : 'var(--accent-solar)';
   }
@@ -47,6 +49,8 @@ function bandKindBadge(band: SetupBand): { label: string; cls: string } {
       cls: band.eclipseKind?.startsWith('lunar') ? 'badge-lunar' : 'badge-solar',
     };
   }
+  if (band.kind === 'transit_conjunction') return { label: 'Transit ☌', cls: 'badge-solar' };
+  if (band.kind === 'outer_hard_transit') return { label: 'Outer', cls: 'badge-lunar' };
   if (band.kind === 'station_arc') return { label: 'Station', cls: 'badge-station' };
   if (band.kind === 'progressed_setup') return { label: 'Progressed', cls: 'badge-prog' };
   if (band.patternKind === 'boomerang') return { label: 'Boomerang', cls: 'badge-exact' };
@@ -449,7 +453,8 @@ export function TimelineView({
                       const isDiamond =
                         pin.category === 'release_activation' ||
                         pin.category === 'eclipse_hit' ||
-                        pin.category === 'outer_station';
+                        pin.category === 'outer_station' ||
+                        pin.category === 'transit_conjunction';
 
                       // Visual crispness based on tightest orb (exact = 1.0 opacity, wider = softer)
                       const crispOpacity = Math.max(0.58, Math.min(1, 1 - pin.tightestOrb / 4.2));

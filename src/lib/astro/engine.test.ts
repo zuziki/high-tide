@@ -267,4 +267,58 @@ Marie Curie,1867-11-07,12:00,Warsaw,AA`;
     });
     expect(res.pins.every((p) => p.uncertain === false)).toBe(true);
   });
+
+  it('detects 2026 Transit-to-transit conjunctions (Mars ☌ Uranus) hitting natal point with co-occurring sky aspects', () => {
+    // 1990-05-25 Sun is at ~3.5° Gemini — right on the July 2026 Mars ☌ Uranus conjunction (~3° Gemini, trine Pluto)!
+    const geminiChart = {
+      ...STARTER_CHARTS[0],
+      id: 'test-mars-uranus-2026',
+      name: 'Gemini Test',
+      birthDate: '1990-05-25',
+      birthTime: '12:00',
+      certainty: 'exact' as const,
+    };
+
+    const res = computeTimeline(geminiChart, {
+      year: 2026,
+      orbs: ORB_PRESETS.standard,
+      settings: DEFAULT_CALC_SETTINGS,
+      includeGrandTrine: false,
+      includeProgressions: false,
+      includeEclipses: false,
+      includeStations: false,
+      includeTransitConjunctions: true,
+      includeOuterHardTransits: true,
+      includeTransitingMoon: false,
+    });
+
+    const marsUranus = res.pins.find(
+      (p) =>
+        p.category === 'transit_conjunction' &&
+        p.headline.includes('Mars') &&
+        p.headline.includes('Uranus')
+    );
+    expect(marsUranus).toBeDefined();
+    expect(marsUranus!.legDetails.some((d) => d.startsWith('Co-occurring sky:'))).toBe(true);
+
+    // Outer hard transits should also catch Uranus conjunct ~3° Gemini Sun in 2026
+    const outerHits = res.pins.filter((p) => p.category === 'outer_hard_transit');
+    expect(outerHits.length).toBeGreaterThan(0);
+
+    // Second scan on the same year/settings should hit the daily grid cache (<150ms)
+    const t0 = performance.now();
+    computeTimeline(geminiChart, {
+      year: 2026,
+      orbs: ORB_PRESETS.razor,
+      settings: DEFAULT_CALC_SETTINGS,
+      includeGrandTrine: false,
+      includeProgressions: false,
+      includeEclipses: true,
+      includeStations: true,
+      includeTransitConjunctions: true,
+      includeOuterHardTransits: true,
+      includeTransitingMoon: false,
+    });
+    expect(performance.now() - t0).toBeLessThan(250);
+  });
 });

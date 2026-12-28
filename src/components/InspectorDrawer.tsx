@@ -253,7 +253,11 @@ export function InspectorDrawer({
                     ? 'Eclipse Echo'
                     : selectedPin.category === 'outer_station'
                       ? 'Outer Station'
-                      : 'Structural Pattern'}
+                      : selectedPin.category === 'transit_conjunction'
+                        ? 'Transit-to-transit ☌'
+                        : selectedPin.category === 'outer_hard_transit'
+                          ? 'Outer Hard Transit'
+                          : 'Structural Pattern'}
             </span>
             {selectedPin.passIndex && selectedPin.passTotal && (
               <span className="badge badge-yod mono">

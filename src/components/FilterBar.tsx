@@ -205,6 +205,30 @@ export function FilterBar({
 
         {/* Pattern & Layer Toggles */}
         <button
+          id="toggle-transit-conjunctions"
+          type="button"
+          className={`btn-pill-toggle ${filters.includeTransitConjunctions ? 'active' : ''}`}
+          onClick={() =>
+            onFiltersChange({ includeTransitConjunctions: !filters.includeTransitConjunctions })
+          }
+          title="Transiting planetary conjunctions (e.g. Mars ☌ Uranus, Saturn ☌ Neptune) landing in tight hard aspect to a natal point"
+        >
+          Transit-to-transit conjunctions
+        </button>
+
+        <button
+          id="toggle-outer-hard-transits"
+          type="button"
+          className={`btn-pill-toggle ${filters.includeOuterHardTransits ? 'active' : ''}`}
+          onClick={() =>
+            onFiltersChange({ includeOuterHardTransits: !filters.includeOuterHardTransits })
+          }
+          title="Saturn, Uranus, Neptune, or Pluto in exact conjunction/square/opposition to Sun, Moon, ASC, MC, or Chart Ruler"
+        >
+          Outer hard transits
+        </button>
+
+        <button
           type="button"
           className={`btn-pill-toggle ${filters.includeEclipses ? 'active' : ''}`}
           onClick={() => onFiltersChange({ includeEclipses: !filters.includeEclipses })}

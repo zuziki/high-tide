@@ -48,6 +48,8 @@ function truncate(s: string, max: number): string {
 
 function pinColor(pin: TriggerPin): string {
   if (pin.category === 'release_activation') return PALETTE.tide;
+  if (pin.category === 'transit_conjunction') return PALETTE.solar;
+  if (pin.category === 'outer_hard_transit') return PALETTE.lunar;
   if (pin.category === 'eclipse_hit' || pin.category === 'eclipse_echo_trigger') {
     return pin.eclipseKind?.startsWith('lunar') ? PALETTE.lunar : PALETTE.solar;
   }
@@ -66,6 +68,22 @@ function bandStyle(band: SetupBand): { fill: string; stroke: string; badgeText: 
       stroke: isLunar ? PALETTE.lunar : PALETTE.solar,
       badgeText: isLunar ? 'Lunar Ec' : 'Solar Ec',
       badgeFg: isLunar ? PALETTE.lunar : PALETTE.solar,
+    };
+  }
+  if (band.kind === 'transit_conjunction') {
+    return {
+      fill: PALETTE.solarSoft,
+      stroke: PALETTE.solar,
+      badgeText: 'Transit ☌',
+      badgeFg: PALETTE.solar,
+    };
+  }
+  if (band.kind === 'outer_hard_transit') {
+    return {
+      fill: PALETTE.lunarSoft,
+      stroke: PALETTE.lunar,
+      badgeText: 'Outer',
+      badgeFg: PALETTE.lunar,
     };
   }
   if (band.kind === 'station_arc') {
@@ -354,7 +372,8 @@ export function buildTimelineSvg(opts: TimelineSvgOptions): string {
       const isDiamond =
         pin.category === 'release_activation' ||
         pin.category === 'eclipse_hit' ||
-        pin.category === 'outer_station';
+        pin.category === 'outer_station' ||
+        pin.category === 'transit_conjunction';
       const isStarred = Boolean(annotations[pin.id]?.starred);
 
       // Orb window capsule

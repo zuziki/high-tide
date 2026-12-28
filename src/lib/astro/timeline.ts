@@ -2,6 +2,7 @@ import type {
   BodyId,
   CalcSettings,
   ChartRecord,
+  EclipseEvent,
   NatalChartData,
   OrbConfig,
   PassGroup,
@@ -38,10 +39,34 @@ import {
   detectNatalPatterns,
   detectNatalTwoBodyAnchors,
   getActiveNatalBodies,
+  shortMidpoint,
 } from './patterns';
 
 const DAY_MS = 86_400_000;
 const PAD_DAYS = 95; // Lookaround padding so year-edge Rx passes still get accurate 1/3, 2/3, 3/3 numbering
+
+// Curated high-signal sky conjunction pairs (Outer-Outer, Mars-Outer, Venus-Mars)
+// Excludes routine annual Sun/Mercury conjunctions to keep signal razor sharp.
+const SKY_CONJUNCTION_PAIRS: [PlanetId, PlanetId][] = [
+  ['jupiter', 'saturn'],
+  ['jupiter', 'uranus'],
+  ['jupiter', 'neptune'],
+  ['jupiter', 'pluto'],
+  ['saturn', 'uranus'],
+  ['saturn', 'neptune'],
+  ['saturn', 'pluto'],
+  ['uranus', 'neptune'],
+  ['uranus', 'pluto'],
+  ['neptune', 'pluto'],
+  ['mars', 'jupiter'],
+  ['mars', 'saturn'],
+  ['mars', 'uranus'],
+  ['mars', 'neptune'],
+  ['mars', 'pluto'],
+  ['venus', 'mars'],
+];
+
+const HEAVY_OUTER_PLANETS: PlanetId[] = ['saturn', 'uranus', 'neptune', 'pluto'];
 
 export interface ScanOptions {
   year: number;
@@ -51,6 +76,8 @@ export interface ScanOptions {
   includeProgressions: boolean;
   includeEclipses: boolean;
   includeStations: boolean;
+  includeTransitConjunctions?: boolean;
+  includeOuterHardTransits?: boolean;
   includeTransitingMoon: boolean;
   moonRangeStart?: Date;
   moonRangeEnd?: Date;
@@ -62,11 +89,26 @@ interface DailySampleGrid {
   lons: Record<PlanetId, Float64Array>;
 }
 
-function buildDailyGrid(
+const MAX_CACHE_ENTRIES = 8;
+const dailyGridCache = new Map<string, DailySampleGrid>();
+const eclipseCache = new Map<string, EclipseEvent[]>();
+
+function makeYearSettingsKey(year: number, settings: CalcSettings): string {
+  return `${year}::${settings.zodiac}::${settings.ayanamsha}::${settings.nodeMode}`;
+}
+
+function getCachedDailyGrid(
+  year: number,
   startMs: number,
   dayCount: number,
   settings: CalcSettings
 ): DailySampleGrid {
+  const key = makeYearSettingsKey(year, settings);
+  const hit = dailyGridCache.get(key);
+  if (hit && hit.startMs === startMs && hit.dayCount === dayCount) {
+    return hit;
+  }
+
   const lons = {} as Record<PlanetId, Float64Array>;
   const planets: PlanetId[] = [...TRIGGER_PLANETS];
   for (const p of planets) {
@@ -76,7 +118,31 @@ function buildDailyGrid(
     }
     lons[p] = arr;
   }
-  return { startMs, dayCount, lons };
+  const grid: DailySampleGrid = { startMs, dayCount, lons };
+  if (dailyGridCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = dailyGridCache.keys().next().value;
+    if (oldest) dailyGridCache.delete(oldest);
+  }
+  dailyGridCache.set(key, grid);
+  return grid;
+}
+
+function getCachedEclipses(
+  year: number,
+  startUtc: Date,
+  endUtc: Date,
+  settings: CalcSettings
+): EclipseEvent[] {
+  const key = makeYearSettingsKey(year, settings);
+  const hit = eclipseCache.get(key);
+  if (hit) return hit;
+  const list = scanEclipses(startUtc, endUtc, settings);
+  if (eclipseCache.size >= MAX_CACHE_ENTRIES) {
+    const oldest = eclipseCache.keys().next().value;
+    if (oldest) eclipseCache.delete(oldest);
+  }
+  eclipseCache.set(key, list);
+  return list;
 }
 
 interface RawWindow {
@@ -240,6 +306,8 @@ export function computeTimeline(
     includeProgressions,
     includeEclipses,
     includeStations,
+    includeTransitConjunctions = true,
+    includeOuterHardTransits = true,
     includeTransitingMoon,
   } = options;
 
@@ -262,8 +330,8 @@ export function computeTimeline(
     orbs
   );
 
-  // 3. Pre-sample daily transiting ephemeris over padded window
-  const grid = buildDailyGrid(paddedStartMs, dayCount, settings);
+  // 3. Pre-sample daily transiting ephemeris over padded window (cached per year/settings)
+  const grid = getCachedDailyGrid(year, paddedStartMs, dayCount, settings);
 
   const bands: SetupBand[] = [];
   const bandMap = new Map<string, SetupBand>();
@@ -769,7 +837,7 @@ export function computeTimeline(
   // =========================================================================
   const eclipseScanStart = new Date(rangeStart.getTime() - 270 * DAY_MS);
   const allScannedEclipses = includeEclipses
-    ? scanEclipses(eclipseScanStart, rangeEnd, settings)
+    ? getCachedEclipses(year, eclipseScanStart, rangeEnd, settings)
     : [];
   const eclipsesInRange = allScannedEclipses.filter(
     (e) => e.peakUtc >= rangeStart && e.peakUtc <= rangeEnd
@@ -1151,6 +1219,272 @@ export function computeTimeline(
   }
 
   // =========================================================================
+  // E2. TRANSIT-TO-TRANSIT CONJUNCTIONS LANDING ON NATAL POINTS
+  //     (e.g. Mars ☌ Uranus conjunct ASC, Saturn ☌ Neptune square Sun)
+  // =========================================================================
+  if (includeTransitConjunctions) {
+    const activeNatal = getActiveNatalBodies(natal);
+    const natalHitOrb = Math.min(orbs.hardAspect, 2.0);
+
+    for (const [p1, p2] of SKY_CONJUNCTION_PAIRS) {
+      const arr1 = grid.lons[p1];
+      const arr2 = grid.lons[p2];
+      if (!arr1 || !arr2) continue;
+
+      const pairOrbs: number[] = new Array(dayCount);
+      for (let i = 0; i < dayCount; i++) {
+        pairOrbs[i] = aspectOrb(arr1[i], arr2[i], 0);
+      }
+
+      const conjOrbLimit = 2.0;
+      const conjWins = extractRefinedWindows(
+        paddedStartMs,
+        DAY_MS,
+        pairOrbs,
+        conjOrbLimit,
+        (ms) => {
+          const dt = new Date(ms);
+          return aspectOrb(
+            getPlanetLongitude(p1, dt, settings),
+            getPlanetLongitude(p2, dt, settings),
+            0
+          );
+        }
+      );
+
+      for (const win of conjWins) {
+        if (win.endMs < rangeStart.getTime() || win.startMs > rangeEnd.getTime()) continue;
+        const exactDate = new Date(win.exactMs);
+        const lon1 = getPlanetLongitude(p1, exactDate, settings);
+        const lon2 = getPlanetLongitude(p2, exactDate, settings);
+        const conjLon = shortMidpoint(lon1, lon2);
+
+        // Check if this sky conjunction lands in tight hard aspect (0°, 90°, 180°) to any active natal body
+        const natalHits: { body: BodyId; asp: number; orb: number }[] = [];
+        for (const nBody of activeNatal) {
+          const nLon = natal.bodies[nBody].longitude;
+          for (const asp of [0, 90, 180]) {
+            const o = aspectOrb(conjLon, nLon, asp);
+            if (o <= natalHitOrb) {
+              natalHits.push({ body: nBody, asp, orb: o });
+            }
+          }
+        }
+        if (natalHits.length === 0) continue;
+
+        natalHits.sort((a, b) => a.orb - b.orb);
+        const primary = natalHits[0];
+
+        // Scan co-occurring transiting sky aspects to this exact conjunction degree (e.g. trine Pluto, square Nodes)
+        const coSkyBodies: PlanetId[] = [
+          'sun',
+          'moon',
+          'mercury',
+          'venus',
+          'mars',
+          'jupiter',
+          'saturn',
+          'uranus',
+          'neptune',
+          'pluto',
+          'northNode',
+        ].filter((b): b is PlanetId => b !== p1 && b !== p2);
+
+        const coSkyHits: { body: PlanetId; asp: number; orb: number }[] = [];
+        for (const sb of coSkyBodies) {
+          const sLon = getPlanetLongitude(sb, exactDate, settings);
+          const maxCoOrb = sb === 'moon' || sb === 'northNode' ? 3.0 : 2.5;
+          for (const asp of [0, 60, 90, 120, 180]) {
+            const o = aspectOrb(conjLon, sLon, asp);
+            if (o <= maxCoOrb) {
+              coSkyHits.push({ body: sb, asp, orb: o });
+              break;
+            }
+          }
+        }
+        coSkyHits.sort((a, b) => a.orb - b.orb);
+
+        const isUncertain =
+          (natal.chart.certainty === 'approx' || natal.chart.certainty === 'unknown') &&
+          natalHits.every((h) => BODY_META[h.body].isAngle);
+
+        const p1Meta = BODY_META[p1];
+        const p2Meta = BODY_META[p2];
+        const targetMeta = BODY_META[primary.body];
+        const hitSummary = natalHits
+          .slice(0, 2)
+          .map((h) => `${ASPECT_NAMES[h.asp].glyph} Natal ${BODY_META[h.body].abbr}`)
+          .join(', ');
+
+        const bandId = `band-tconj-${p1}_${p2}-${Math.round(win.exactMs / DAY_MS)}`;
+        const startUtc = new Date(Math.max(rangeStart.getTime(), win.startMs));
+        const endUtc = new Date(Math.min(rangeEnd.getTime(), win.endMs));
+
+        ensureBand({
+          id: bandId,
+          kind: 'transit_conjunction',
+          title: `Transiting ${p1Meta.name} ☌ ${p2Meta.name} · ${formatDegree(conjLon)}`,
+          subtitle: `Hits ${hitSummary} · Tight orb ${formatOrb(primary.orb)}`,
+          startUtc,
+          endUtc,
+          sensitiveDegree: conjLon,
+          involvedBodies: Array.from(
+            new Set<BodyId>([p1, p2, ...natalHits.map((h) => h.body)])
+          ),
+          weight: 10,
+          uncertain: isUncertain,
+        });
+
+        const coSkyLine =
+          coSkyHits.length > 0
+            ? `Co-occurring sky: ${coSkyHits
+                .slice(0, 4)
+                .map(
+                  (c) =>
+                    `${ASPECT_NAMES[c.asp].glyph} t.${BODY_META[c.body].name} (${formatOrb(c.orb)})`
+                )
+                .join(' · ')}`
+            : null;
+
+        allPinsWithPadding.push({
+          id: makePinId([bandId, 'conj']),
+          bandId,
+          groupKey: `${bandId}::conj`,
+          category: 'transit_conjunction',
+          headline: `Transiting ${p1Meta.name} ☌ ${p2Meta.name} ${ASPECT_NAMES[primary.asp].name.toLowerCase()} Natal ${targetMeta.name}`,
+          shortLabel: `${p1Meta.glyph}☌${p2Meta.glyph} ${ASPECT_NAMES[primary.asp].glyph} ${targetMeta.abbr}`,
+          triggerBody: p1,
+          targetBody: primary.body,
+          aspectDeg: primary.asp,
+          aspectName: ASPECT_NAMES[primary.asp].name,
+          triggerDegree: conjLon,
+          targetDegree: natal.bodies[primary.body].longitude,
+          startUtc,
+          exactUtc: exactDate,
+          endUtc,
+          tightestOrb: primary.orb,
+          isRetrograde: false,
+          weight:
+            BODY_META[primary.body].isAngle || BODY_META[primary.body].isLuminary ? 10 : 9,
+          uncertain: isUncertain,
+          houseContext: describeBodyContext(natal, primary.body),
+          involvedBodies: Array.from(
+            new Set<BodyId>([p1, p2, ...natalHits.map((h) => h.body)])
+          ),
+          isFastMoonOnly: false,
+          legDetails: [
+            `Conjunction degree: ${formatDegree(conjLon)} (${p1Meta.abbr}–${p2Meta.abbr} orb ${formatOrb(win.tightestOrb)})`,
+            ...natalHits.map(
+              (h) =>
+                `Natal hit: ${ASPECT_NAMES[h.asp].name} Natal ${BODY_META[h.body].name} (${formatDegree(natal.bodies[h.body].longitude)}, orb ${formatOrb(h.orb)})`
+            ),
+            ...(coSkyLine ? [coSkyLine] : []),
+          ],
+        });
+      }
+    }
+  }
+
+  // =========================================================================
+  // E3. MAJOR OUTER-PLANET HARD TRANSITS (Saturn–Pluto 0°/90°/180° to Core Anchors)
+  //     Rendered with full 1/3 · 2/3 Rx · 3/3 retrograde pass grouping
+  // =========================================================================
+  if (includeOuterHardTransits) {
+    const activeSet = new Set(getActiveNatalBodies(natal));
+    const coreAnchors: BodyId[] = Array.from(
+      new Set<BodyId>(['sun', 'moon', 'asc', 'mc', natal.chartRuler])
+    ).filter((b) => activeSet.has(b));
+
+    const outerOrbLimit = Math.min(orbs.station, orbs.hardAspect);
+
+    for (const outer of HEAVY_OUTER_PLANETS) {
+      for (const anchor of coreAnchors) {
+        const anchorPos = natal.bodies[anchor];
+        const anchorUncertain =
+          (natal.chart.certainty === 'approx' || natal.chart.certainty === 'unknown') &&
+          BODY_META[anchor].isAngle;
+
+        for (const asp of [0, 90, 180]) {
+          const bandId = `band-outer-${outer}-${asp}-${anchor}`;
+          const pendingOuterPins: (TriggerPin & { groupKey: string })[] = [];
+
+          scanTransitsToPoint({
+            planets: [outer],
+            targetDeg: anchorPos.longitude,
+            aspectDeg: asp,
+            maxOrb: outerOrbLimit,
+            onHit: (planet, win, trigLon, isRx) => {
+              const pMeta = BODY_META[planet];
+              const aMeta = BODY_META[anchor];
+              const aspInfo = ASPECT_NAMES[asp];
+
+              pendingOuterPins.push({
+                id: makePinId([bandId, Math.round(win.exactMs / DAY_MS)]),
+                bandId,
+                groupKey: `${bandId}::pass`,
+                category: 'outer_hard_transit',
+                headline: `Transiting ${pMeta.name} ${aspInfo.name.toLowerCase()} Natal ${aMeta.name}`,
+                shortLabel: `${pMeta.glyph} ${aspInfo.glyph} ${aMeta.abbr}`,
+                triggerBody: planet,
+                targetBody: anchor,
+                aspectDeg: asp,
+                aspectName: aspInfo.name,
+                triggerDegree: trigLon,
+                targetDegree: anchorPos.longitude,
+                startUtc: new Date(win.startMs),
+                exactUtc: new Date(win.exactMs),
+                endUtc: new Date(win.endMs),
+                tightestOrb: win.tightestOrb,
+                isRetrograde: isRx,
+                weight: 9,
+                uncertain: anchorUncertain,
+                houseContext: describeBodyContext(natal, anchor),
+                involvedBodies: [planet, anchor],
+                isFastMoonOnly: false,
+                legDetails: [
+                  `Transiting ${pMeta.name} at ${formatDegree(trigLon)} (${isRx ? 'Retrograde' : 'Direct'})`,
+                  `${aspInfo.name} Natal ${aMeta.name} at ${formatDegree(anchorPos.longitude)} (orb ${formatOrb(win.tightestOrb)})`,
+                ],
+              });
+            },
+          });
+
+          const visibleOuter = pendingOuterPins.filter(
+            (p) => p.endUtc >= rangeStart && p.startUtc <= rangeEnd
+          );
+          if (visibleOuter.length > 0) {
+            const spanStart = new Date(
+              Math.max(
+                rangeStart.getTime(),
+                Math.min(...visibleOuter.map((p) => p.startUtc.getTime()))
+              )
+            );
+            const spanEnd = new Date(
+              Math.min(
+                rangeEnd.getTime(),
+                Math.max(...visibleOuter.map((p) => p.endUtc.getTime()))
+              )
+            );
+            ensureBand({
+              id: bandId,
+              kind: 'outer_hard_transit',
+              title: `${BODY_META[outer].name} ${ASPECT_NAMES[asp].glyph} Natal ${BODY_META[anchor].name}`,
+              subtitle: `Outer hard transit · Target ${formatDegree(anchorPos.longitude)}`,
+              startUtc: spanStart,
+              endUtc: spanEnd,
+              sensitiveDegree: anchorPos.longitude,
+              involvedBodies: [outer, anchor],
+              weight: 9,
+              uncertain: anchorUncertain,
+            });
+            allPinsWithPadding.push(...pendingOuterPins);
+          }
+        }
+      }
+    }
+  }
+
+  // =========================================================================
   // F. RETROGRADE TRIPLE-HIT PASS GROUPING (1/3, 2/3 Rx, 3/3)
   // =========================================================================
   const groupedByKey = new Map<string, (TriggerPin & { groupKey: string })[]>();
@@ -1229,10 +1563,12 @@ export function computeTimeline(
     .sort((a, b) => {
       const kindRank: Record<SetupBand['kind'], number> = {
         eclipse_echo: 0,
-        natal_pattern: 1,
-        station_arc: 2,
-        progressed_setup: 3,
-        transit_setup: 4,
+        transit_conjunction: 1,
+        outer_hard_transit: 2,
+        natal_pattern: 3,
+        station_arc: 4,
+        progressed_setup: 5,
+        transit_setup: 6,
       };
       const diff = kindRank[a.kind] - kindRank[b.kind];
       if (diff !== 0) return diff;

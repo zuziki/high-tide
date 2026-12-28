@@ -153,7 +153,9 @@ export type SetupBandKind =
   | 'eclipse_echo'
   | 'transit_setup'
   | 'progressed_setup'
-  | 'station_arc';
+  | 'station_arc'
+  | 'transit_conjunction'
+  | 'outer_hard_transit';
 
 export interface SetupBand {
   id: string;
@@ -177,7 +179,9 @@ export type TriggerCategory =
   | 'apex_activation'
   | 'eclipse_hit'
   | 'eclipse_echo_trigger'
-  | 'outer_station';
+  | 'outer_station'
+  | 'transit_conjunction'
+  | 'outer_hard_transit';
 
 export interface TriggerPin {
   id: string;                 // Deterministic key for starring & personal notes
@@ -271,6 +275,8 @@ export interface FilterState {
   includeProgressions: boolean;
   includeEclipses: boolean;
   includeStations: boolean;
+  includeTransitConjunctions: boolean;
+  includeOuterHardTransits: boolean;
   hideUncertain: boolean;
   soloBandId: string | null;
   mutedBandIds: string[];
