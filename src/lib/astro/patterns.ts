@@ -60,7 +60,8 @@ export function describeBodyContext(natal: NatalChartData, bodyId: BodyId): stri
 }
 
 /**
- * Active natal bodies available for pattern detection (hides angles when birth time is unknown).
+ * Active natal bodies available for direct transit/eclipse/station hits
+ * (hides angles when birth time is unknown).
  */
 export function getActiveNatalBodies(natal: NatalChartData): BodyId[] {
   if (natal.chart.certainty === 'unknown') {
@@ -70,15 +71,226 @@ export function getActiveNatalBodies(natal: NatalChartData): BodyId[] {
 }
 
 /**
+ * Planets-only (Sun–Pluto) list for aspect patterns and 2-body dynamic pattern bases.
+ * Follows standard astrological practice: mathematical points (ASC, MC, Nodes)
+ * receive direct hits (eclipses, outer transits, stations) but do not form
+ * standalone Yod/T-Square/Grand Cross geometry without a planet.
+ */
+export function getPatternNatalPlanets(): BodyId[] {
+  return CORE_NATAL_BODIES.filter((b) => !BODY_META[b].isAngle);
+}
+
+const PLANET_ORDER: BodyId[] = [
+  'sun',
+  'moon',
+  'mercury',
+  'venus',
+  'mars',
+  'jupiter',
+  'saturn',
+  'uranus',
+  'neptune',
+  'pluto',
+];
+
+function sortCanonical(list: Iterable<BodyId>): BodyId[] {
+  return Array.from(new Set(list)).sort(
+    (a, b) => PLANET_ORDER.indexOf(a) - PLANET_ORDER.indexOf(b)
+  );
+}
+
+function formatCorner(bodies: BodyId[]): string {
+  return sortCanonical(bodies)
+    .map((b) => BODY_META[b].abbr)
+    .join('/');
+}
+
+/**
+ * Clusters a set of planets into zodiacal corner groups (planets within `clusterDeg` of each other).
+ */
+function clusterBodiesByDegree(
+  bodies: BodyId[],
+  natal: NatalChartData,
+  clusterDeg = 12
+): BodyId[][] {
+  const ordered = sortCanonical(bodies);
+  const clusters: BodyId[][] = [];
+  for (const b of ordered) {
+    const lon = natal.bodies[b].longitude;
+    const hit = clusters.find((group) =>
+      group.some((m) => aspectOrb(natal.bodies[m].longitude, lon, 0) <= clusterDeg)
+    );
+    if (hit) hit.push(b);
+    else clusters.push([b]);
+  }
+  return clusters;
+}
+
+/**
+ * Merges raw 3- or 4-planet pattern hits that occupy the same zodiacal corners
+ * (e.g. a Sun–Mercury stellium on one leg of a T-Square -> `Sun/Mer☍Sat → Mar`)
+ * so the timeline displays one clear configuration listing every planet in orb.
+ */
+function mergeStelliumPatterns(
+  raw: NatalPattern[],
+  natal: NatalChartData,
+  orbs: OrbConfig
+): NatalPattern[] {
+  const merged: NatalPattern[] = [];
+
+  // 1. Merge Yods & Boomerangs sharing the same apex slot
+  const yodRaw = raw.filter((p) => p.kind === 'yod' || p.kind === 'boomerang');
+  const yodClusters: NatalPattern[][] = [];
+  const yodApexTol = Math.max(4.5, orbs.quincunx * 2.5);
+
+  for (const pat of yodRaw) {
+    if (!pat.apex) continue;
+    const apexLon = natal.bodies[pat.apex].longitude;
+    const existing = yodClusters.find((cl) =>
+      cl.some(
+        (p) => p.apex && aspectOrb(natal.bodies[p.apex].longitude, apexLon, 0) <= yodApexTol
+      )
+    );
+    if (existing) existing.push(pat);
+    else yodClusters.push([pat]);
+  }
+
+  for (const cluster of yodClusters) {
+    cluster.sort((a, b) => b.compositeTightness - a.compositeTightness);
+    const primary = cluster[0];
+    const apexBodies = sortCanonical(
+      cluster.map((p) => p.apex).filter((b): b is BodyId => Boolean(b))
+    );
+    const baseAll = sortCanonical(
+      cluster.flatMap((p) => (p.base ? [p.base[0], p.base[1]] : []))
+    );
+    const baseCorners = clusterBodiesByDegree(baseAll, natal, 14);
+    const relBodies = sortCanonical(
+      cluster.map((p) => p.occupiedRelease).filter((b): b is BodyId => Boolean(b))
+    );
+    const isBoomerang = relBodies.length > 0;
+    const allMembers = sortCanonical([...baseAll, ...apexBodies, ...relBodies]);
+    const baseLabel =
+      baseCorners.length >= 2
+        ? `${formatCorner(baseCorners[0])}–${formatCorner(baseCorners[1])}`
+        : formatCorner(baseAll);
+    const apexLabel = formatCorner(apexBodies);
+    const label = isBoomerang
+      ? `Natal Boomerang · ${baseLabel} → ${apexLabel} / ${formatCorner(relBodies)}`
+      : `Natal Yod · ${baseLabel} → ${apexLabel}`;
+
+    merged.push({
+      ...primary,
+      id: `${isBoomerang ? 'boomerang' : 'yod'}-${allMembers.join('_')}`,
+      kind: isBoomerang ? 'boomerang' : 'yod',
+      label,
+      members: allMembers,
+      apex: primary.apex,
+      occupiedRelease: relBodies[0],
+      maxOrb: Math.min(...cluster.map((p) => p.maxOrb)),
+      compositeTightness: Math.max(...cluster.map((p) => p.compositeTightness)),
+      uncertain: allMembers.some((m) => isBodyUncertain(m, natal.chart.certainty)),
+    });
+  }
+
+  // 2. Merge T-Squares sharing the same apex slot
+  const tsqRaw = raw.filter((p) => p.kind === 't_square');
+  const tsqClusters: NatalPattern[][] = [];
+  const tsqApexTol = Math.max(5.5, orbs.hardAspect * 2.5);
+
+  for (const pat of tsqRaw) {
+    if (!pat.apex) continue;
+    const apexLon = natal.bodies[pat.apex].longitude;
+    const existing = tsqClusters.find((cl) =>
+      cl.some(
+        (p) => p.apex && aspectOrb(natal.bodies[p.apex].longitude, apexLon, 0) <= tsqApexTol
+      )
+    );
+    if (existing) existing.push(pat);
+    else tsqClusters.push([pat]);
+  }
+
+  for (const cluster of tsqClusters) {
+    cluster.sort((a, b) => b.compositeTightness - a.compositeTightness);
+    const primary = cluster[0];
+    const apexBodies = sortCanonical(
+      cluster.map((p) => p.apex).filter((b): b is BodyId => Boolean(b))
+    );
+    const baseAll = sortCanonical(
+      cluster.flatMap((p) => (p.base ? [p.base[0], p.base[1]] : []))
+    );
+    const baseCorners = clusterBodiesByDegree(baseAll, natal, 16);
+    const allMembers = sortCanonical([...baseAll, ...apexBodies]);
+    const baseLabel =
+      baseCorners.length >= 2
+        ? `${formatCorner(baseCorners[0])}☍${formatCorner(baseCorners[1])}`
+        : formatCorner(baseAll);
+    const label = `Natal T-Square · ${baseLabel} → ${formatCorner(apexBodies)}`;
+
+    merged.push({
+      ...primary,
+      id: `t_square-${allMembers.join('_')}-${apexBodies.join('_')}`,
+      label,
+      members: allMembers,
+      apex: primary.apex,
+      maxOrb: Math.min(...cluster.map((p) => p.maxOrb)),
+      compositeTightness: Math.max(...cluster.map((p) => p.compositeTightness)),
+      uncertain: allMembers.some((m) => isBodyUncertain(m, natal.chart.certainty)),
+    });
+  }
+
+  // 3. Merge Grand Crosses & Grand Trines sharing the same zodiacal corners
+  for (const kind of ['grand_cross', 'grand_trine'] as const) {
+    const subset = raw.filter((p) => p.kind === kind);
+    const groups: NatalPattern[][] = [];
+    const cornerTol = Math.max(6, (kind === 'grand_cross' ? orbs.hardAspect : orbs.grandTrine) * 2.5);
+
+    for (const pat of subset) {
+      const existing = groups.find((g) =>
+        pat.members.every((m) =>
+          g[0].members.some(
+            (gm) =>
+              aspectOrb(natal.bodies[m].longitude, natal.bodies[gm].longitude, 0) <= cornerTol
+          )
+        )
+      );
+      if (existing) existing.push(pat);
+      else groups.push([pat]);
+    }
+
+    for (const g of groups) {
+      g.sort((a, b) => b.compositeTightness - a.compositeTightness);
+      const primary = g[0];
+      const allMembers = sortCanonical(g.flatMap((p) => p.members));
+      const corners = clusterBodiesByDegree(allMembers, natal, 14);
+      const sep = kind === 'grand_cross' ? '–' : '△';
+      const titlePrefix = kind === 'grand_cross' ? 'Natal Grand Cross' : 'Natal Grand Trine';
+      merged.push({
+        ...primary,
+        id: `${kind}-${allMembers.join('_')}`,
+        label: `${titlePrefix} · ${corners.map(formatCorner).join(sep)}`,
+        members: allMembers,
+        maxOrb: Math.min(...g.map((p) => p.maxOrb)),
+        compositeTightness: Math.max(...g.map((p) => p.compositeTightness)),
+        uncertain: allMembers.some((m) => isBodyUncertain(m, natal.chart.certainty)),
+      });
+    }
+  }
+
+  return merged.sort((a, b) => b.compositeTightness - a.compositeTightness);
+}
+
+/**
  * Detects natal Yods (and Boomerangs when release point is occupied),
  * T-Squares (with empty leg), Grand Crosses, and optional Grand Trines.
+ * Uses planets only (Sun–Pluto) and merges multi-planet stellium corners into unified bands.
  */
 export function detectNatalPatterns(
   natal: NatalChartData,
   orbs: OrbConfig,
   includeGrandTrine: boolean
 ): NatalPattern[] {
-  const bodies = getActiveNatalBodies(natal);
+  const bodies = getPatternNatalPlanets();
   const patterns: NatalPattern[] = [];
   const certainty = natal.chart.certainty;
 
@@ -100,7 +312,7 @@ export function detectNatalPatterns(
         const q2 = aspectOrb(lonApex, lonB, 150);
         if (q1 <= orbs.quincunx && q2 <= orbs.quincunx) {
           const releaseDeg = normalizeDeg(lonApex + 180);
-          // Check if another natal body occupies the release point -> Boomerang
+          // Check if another natal planet occupies the release point -> Boomerang
           let occupiedRelease: BodyId | undefined;
           let bestRelOrb = orbs.quincunx + 0.5;
           for (const candidate of bodies) {
@@ -267,19 +479,20 @@ export function detectNatalPatterns(
     }
   }
 
-  return patterns.sort((a, b) => b.compositeTightness - a.compositeTightness);
+  return mergeStelliumPatterns(patterns, natal, orbs);
 }
 
 /**
- * Finds 2-body natal anchors (sextiles, oppositions, tight squares, optional trines)
+ * Finds 2-planet natal anchors (sextiles, oppositions, tight squares, optional trines)
  * that a single transiting planet can temporarily lock into a Yod, T-Square, or Grand Trine.
+ * Strictly planets-only (Sun–Pluto) — excludes bare ASC/MC/Nodes.
  */
 export function detectNatalTwoBodyAnchors(
   natal: NatalChartData,
   orbs: OrbConfig,
   includeGrandTrine: boolean
 ): TwoBodyAnchor[] {
-  const bodies = getActiveNatalBodies(natal);
+  const bodies = getPatternNatalPlanets();
   const anchors: TwoBodyAnchor[] = [];
   const certainty = natal.chart.certainty;
 
@@ -287,9 +500,7 @@ export function detectNatalTwoBodyAnchors(
     for (let j = i + 1; j < bodies.length; j++) {
       const a = bodies[i];
       const b = bodies[j];
-      // Skip ASC-DSC / MC-IC trivial oppositions
-      if ((a === 'asc' && b === 'dsc') || (a === 'mc' && b === 'ic')) continue;
-      // Avoid outer-to-outer generational anchors unless at least one personal body/angle or tight orb
+      // Avoid outer-to-outer generational anchors unless tight orb
       const bothOuter = BODY_META[a].isOuter && BODY_META[b].isOuter;
 
       const lonA = natal.bodies[a].longitude;
