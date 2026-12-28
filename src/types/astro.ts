@@ -9,6 +9,7 @@ export type PlanetId =
   | 'uranus'
   | 'neptune'
   | 'pluto'
+  | 'chiron'
   | 'northNode'
   | 'southNode';
 
@@ -277,6 +278,7 @@ export interface FilterState {
   includeStations: boolean;
   includeTransitConjunctions: boolean;
   includeOuterHardTransits: boolean;
+  includeChiron: boolean;
   hideUncertain: boolean;
   soloBandId: string | null;
   mutedBandIds: string[];

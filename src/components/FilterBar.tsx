@@ -275,6 +275,16 @@ export function FilterBar({
           <span>Grand Trines</span>
         </button>
 
+        <button
+          id="toggle-chiron"
+          type="button"
+          className={`btn-pill-toggle ${filters.includeChiron ? 'active' : ''}`}
+          onClick={() => onFiltersChange({ includeChiron: !filters.includeChiron })}
+          title="Opt-in: include hits to Natal Chiron (eclipses, outer stations, outer hard transits, transit-to-transit conjunctions) plus Chiron Return & Opposition"
+        >
+          <span>⚷ Chiron</span>
+        </button>
+
         {isUncertainChart && (
           <button
             type="button"

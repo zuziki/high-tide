@@ -321,4 +321,40 @@ Marie Curie,1867-11-07,12:00,Warsaw,AA`;
     });
     expect(performance.now() - t0).toBeLessThan(250);
   });
+
+  it('computes Chiron longitude accurately (late Aries / early Taurus in 2026) and detects Chiron Return + Nodal Axis targets', () => {
+    const mid2026 = new Date('2026-06-21T12:00:00Z');
+    const chi2026 = getPlanetLongitude('chiron', mid2026, DEFAULT_CALC_SETTINGS);
+    // In June 2026, Chiron ingresses early Taurus (~0° Taurus = 30° tropical)
+    expect(chi2026).toBeGreaterThan(28);
+    expect(chi2026).toBeLessThan(33);
+
+    // Birth chart ~50 years earlier (June 1976, Chiron ~0° Taurus) should trigger a Chiron Return in 2026!
+    const chironReturnChart = {
+      ...STARTER_CHARTS[0],
+      id: 'test-chiron-return',
+      name: 'Chiron Return Test',
+      birthDate: '1976-06-15',
+      birthTime: '12:00',
+      certainty: 'exact' as const,
+    };
+
+    const res = computeTimeline(chironReturnChart, {
+      year: 2026,
+      orbs: ORB_PRESETS.standard,
+      settings: DEFAULT_CALC_SETTINGS,
+      includeGrandTrine: false,
+      includeProgressions: false,
+      includeEclipses: true,
+      includeStations: true,
+      includeTransitConjunctions: true,
+      includeOuterHardTransits: true,
+      includeChiron: true,
+      includeTransitingMoon: false,
+    });
+
+    expect(res.sensitivePoints.some((sp) => sp.bodyId === 'northNode')).toBe(true);
+    expect(res.sensitivePoints.some((sp) => sp.bodyId === 'chiron')).toBe(true);
+    expect(res.pins.some((p) => p.headline.includes('Chiron Return'))).toBe(true);
+  });
 });

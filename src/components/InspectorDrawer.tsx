@@ -123,6 +123,14 @@ export function InspectorDrawer({
           </div>
 
           <div className="readout-box full">
+            <span className="readout-label">Nodal Axis &amp; Chiron</span>
+            <span className="readout-val" style={{ fontSize: 12 }}>
+              ☊ {formatDegree(natal.bodies.northNode.longitude)} ({natal.settings.nodeMode}) · ⚷{' '}
+              {formatDegree(natal.bodies.chiron.longitude)}
+            </span>
+          </div>
+
+          <div className="readout-box full">
             <span className="readout-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               <Crown size={11} style={{ color: 'var(--accent-solar)' }} />
               Annual Profection ({year})

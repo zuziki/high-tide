@@ -376,7 +376,8 @@ export function detectNatalTwoBodyAnchors(
 export function compileBaseSensitivePoints(
   natal: NatalChartData,
   natalPatterns: NatalPattern[],
-  orbs: OrbConfig
+  orbs: OrbConfig,
+  includeChiron = false
 ): SensitivePoint[] {
   const points: SensitivePoint[] = [];
   const bodies = getActiveNatalBodies(natal);
@@ -405,6 +406,40 @@ export function compileBaseSensitivePoints(
       bodyId,
       weight,
       uncertain: isBodyUncertain(bodyId, certainty),
+    });
+  }
+
+  // Always include Natal Nodal Axis (single 180° axis target for eclipses & outer stations)
+  const nnPos = natal.bodies.northNode;
+  if (nnPos) {
+    points.push({
+      id: 'sp-natal-northNode',
+      label: `Natal Nodal Axis (${formatDegree(nnPos.longitude)})`,
+      degree: nnPos.longitude,
+      aspectSet: [0, 90, 180],
+      orb: orbs.eclipse,
+      sourceSetupId: 'natal-northNode',
+      kind: 'natal_planet',
+      bodyId: 'northNode',
+      weight: 8,
+      uncertain: false,
+    });
+  }
+
+  // Opt-in Natal Chiron target
+  if (includeChiron && natal.bodies.chiron) {
+    const chiPos = natal.bodies.chiron;
+    points.push({
+      id: 'sp-natal-chiron',
+      label: `Natal Chiron (${formatDegree(chiPos.longitude)})`,
+      degree: chiPos.longitude,
+      aspectSet: [0, 90, 180],
+      orb: orbs.eclipse,
+      sourceSetupId: 'natal-chiron',
+      kind: 'natal_planet',
+      bodyId: 'chiron',
+      weight: 7,
+      uncertain: false,
     });
   }
 

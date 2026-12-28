@@ -78,6 +78,7 @@ export interface ScanOptions {
   includeStations: boolean;
   includeTransitConjunctions?: boolean;
   includeOuterHardTransits?: boolean;
+  includeChiron?: boolean;
   includeTransitingMoon: boolean;
   moonRangeStart?: Date;
   moonRangeEnd?: Date;
@@ -110,7 +111,7 @@ function getCachedDailyGrid(
   }
 
   const lons = {} as Record<PlanetId, Float64Array>;
-  const planets: PlanetId[] = [...TRIGGER_PLANETS];
+  const planets: PlanetId[] = [...TRIGGER_PLANETS, 'chiron'];
   for (const p of planets) {
     const arr = new Float64Array(dayCount);
     for (let i = 0; i < dayCount; i++) {
@@ -308,6 +309,7 @@ export function computeTimeline(
     includeStations,
     includeTransitConjunctions = true,
     includeOuterHardTransits = true,
+    includeChiron = false,
     includeTransitingMoon,
   } = options;
 
@@ -323,11 +325,12 @@ export function computeTimeline(
   natal.natalPatterns = natalPatterns;
   const profection = computeAnnualProfection(natal, year);
 
-  // 2. Unified SensitivePoint table
+  // 2. Unified SensitivePoint table (includes Natal Nodal Axis + optional Chiron)
   const sensitivePoints: SensitivePoint[] = compileBaseSensitivePoints(
     natal,
     natalPatterns,
-    orbs
+    orbs,
+    includeChiron
   );
 
   // 3. Pre-sample daily transiting ephemeris over padded window (cached per year/settings)
@@ -1220,10 +1223,14 @@ export function computeTimeline(
 
   // =========================================================================
   // E2. TRANSIT-TO-TRANSIT CONJUNCTIONS LANDING ON NATAL POINTS
-  //     (e.g. Mars ☌ Uranus conjunct ASC, Saturn ☌ Neptune square Sun)
+  //     (e.g. Mars ☌ Uranus conjunct ASC, Saturn ☌ Neptune square Sun/Nodes)
   // =========================================================================
   if (includeTransitConjunctions) {
-    const activeNatal = getActiveNatalBodies(natal);
+    const activeNatal: BodyId[] = [
+      ...getActiveNatalBodies(natal),
+      'northNode',
+      ...(includeChiron ? (['chiron'] as BodyId[]) : []),
+    ];
     const natalHitOrb = Math.min(orbs.hardAspect, 2.0);
 
     for (const [p1, p2] of SKY_CONJUNCTION_PAIRS) {
@@ -1386,23 +1393,29 @@ export function computeTimeline(
   }
 
   // =========================================================================
-  // E3. MAJOR OUTER-PLANET HARD TRANSITS (Saturn–Pluto 0°/90°/180° to Personal Planets & Angles)
+  // E3. MAJOR OUTER-PLANET HARD TRANSITS (Saturn–Pluto 0°/90°/180° to Personal Planets, Angles & Nodal Axis)
   //     Rendered with full 1/3 · 2/3 Rx · 3/3 retrograde pass grouping
   // =========================================================================
   if (includeOuterHardTransits) {
     const activeSet = new Set(getActiveNatalBodies(natal));
-    const coreAnchors: BodyId[] = Array.from(
-      new Set<BodyId>(['sun', 'moon', 'mercury', 'venus', 'mars', 'asc', 'mc', natal.chartRuler])
-    ).filter((b) => activeSet.has(b));
+    const coreAnchors: BodyId[] = [
+      ...Array.from(
+        new Set<BodyId>(['sun', 'moon', 'mercury', 'venus', 'mars', 'asc', 'mc', natal.chartRuler])
+      ).filter((b) => activeSet.has(b)),
+      'northNode',
+      ...(includeChiron ? (['chiron'] as BodyId[]) : []),
+    ];
 
     const outerOrbLimit = Math.min(orbs.station, orbs.hardAspect);
 
     for (const outer of HEAVY_OUTER_PLANETS) {
       for (const anchor of coreAnchors) {
         const anchorPos = natal.bodies[anchor];
+        if (!anchorPos) continue;
         const anchorUncertain =
           (natal.chart.certainty === 'approx' || natal.chart.certainty === 'unknown') &&
           BODY_META[anchor].isAngle;
+        const anchorDisplay = anchor === 'northNode' ? 'Nodal Axis' : BODY_META[anchor].name;
 
         for (const asp of [0, 90, 180]) {
           const bandId = `band-outer-${outer}-${asp}-${anchor}`;
@@ -1423,7 +1436,7 @@ export function computeTimeline(
                 bandId,
                 groupKey: `${bandId}::pass`,
                 category: 'outer_hard_transit',
-                headline: `Transiting ${pMeta.name} ${aspInfo.name.toLowerCase()} Natal ${aMeta.name}`,
+                headline: `Transiting ${pMeta.name} ${aspInfo.name.toLowerCase()} Natal ${anchorDisplay}`,
                 shortLabel: `${pMeta.glyph} ${aspInfo.glyph} ${aMeta.abbr}`,
                 triggerBody: planet,
                 targetBody: anchor,
@@ -1443,7 +1456,7 @@ export function computeTimeline(
                 isFastMoonOnly: false,
                 legDetails: [
                   `Transiting ${pMeta.name} at ${formatDegree(trigLon)} (${isRx ? 'Retrograde' : 'Direct'})`,
-                  `${aspInfo.name} Natal ${aMeta.name} at ${formatDegree(anchorPos.longitude)} (orb ${formatOrb(win.tightestOrb)})`,
+                  `${aspInfo.name} Natal ${anchorDisplay} at ${formatDegree(anchorPos.longitude)} (orb ${formatOrb(win.tightestOrb)})`,
                 ],
               });
             },
@@ -1468,7 +1481,7 @@ export function computeTimeline(
             ensureBand({
               id: bandId,
               kind: 'outer_hard_transit',
-              title: `${BODY_META[outer].name} ${ASPECT_NAMES[asp].glyph} Natal ${BODY_META[anchor].name}`,
+              title: `${BODY_META[outer].name} ${ASPECT_NAMES[asp].glyph} Natal ${anchorDisplay}`,
               subtitle: `Outer hard transit · Target ${formatDegree(anchorPos.longitude)}`,
               startUtc: spanStart,
               endUtc: spanEnd,
@@ -1480,6 +1493,81 @@ export function computeTimeline(
             allPinsWithPadding.push(...pendingOuterPins);
           }
         }
+      }
+    }
+  }
+
+  // =========================================================================
+  // E4. OPT-IN CHIRON RETURN (0°) & CHIRON OPPOSITION (180°)
+  // =========================================================================
+  if (includeChiron && natal.bodies.chiron) {
+    const natalChi = natal.bodies.chiron;
+    const chiOrbLimit = Math.min(orbs.station, orbs.hardAspect);
+    for (const asp of [0, 180]) {
+      const bandId = `band-chiron-${asp === 0 ? 'return' : 'opposition'}`;
+      const pendingChi: (TriggerPin & { groupKey: string })[] = [];
+
+      scanTransitsToPoint({
+        planets: ['chiron'],
+        targetDeg: natalChi.longitude,
+        aspectDeg: asp,
+        maxOrb: chiOrbLimit,
+        onHit: (_planet, win, trigLon, isRx) => {
+          const isReturn = asp === 0;
+          pendingChi.push({
+            id: makePinId([bandId, Math.round(win.exactMs / DAY_MS)]),
+            bandId,
+            groupKey: `${bandId}::pass`,
+            category: 'outer_hard_transit',
+            headline: isReturn
+              ? `Chiron Return (Transiting Chiron ☌ Natal Chiron)`
+              : `Chiron Opposition (Transiting Chiron ☍ Natal Chiron)`,
+            shortLabel: isReturn ? '⚷ Return' : '⚷ ☍ ⚷',
+            triggerBody: 'chiron',
+            targetBody: 'chiron',
+            aspectDeg: asp,
+            aspectName: isReturn ? 'Conjunction' : 'Opposition',
+            triggerDegree: trigLon,
+            targetDegree: natalChi.longitude,
+            startUtc: new Date(win.startMs),
+            exactUtc: new Date(win.exactMs),
+            endUtc: new Date(win.endMs),
+            tightestOrb: win.tightestOrb,
+            isRetrograde: isRx,
+            weight: 9,
+            uncertain: false,
+            houseContext: describeBodyContext(natal, 'chiron'),
+            involvedBodies: ['chiron'],
+            isFastMoonOnly: false,
+            legDetails: [
+              `Transiting Chiron at ${formatDegree(trigLon)} (${isRx ? 'Retrograde' : 'Direct'})`,
+              `${isReturn ? 'Conjunction' : 'Opposition'} Natal Chiron at ${formatDegree(natalChi.longitude)} (orb ${formatOrb(win.tightestOrb)})`,
+            ],
+          });
+        },
+      });
+
+      const visibleChi = pendingChi.filter(
+        (p) => p.endUtc >= rangeStart && p.startUtc <= rangeEnd
+      );
+      if (visibleChi.length > 0) {
+        ensureBand({
+          id: bandId,
+          kind: 'outer_hard_transit',
+          title: asp === 0 ? `Chiron Return · ${formatDegree(natalChi.longitude)}` : `Chiron Opposition · ${formatDegree(natalChi.longitude)}`,
+          subtitle: `Major Chiron cycle · Natal ⚷ ${formatDegree(natalChi.longitude)}`,
+          startUtc: new Date(
+            Math.max(rangeStart.getTime(), Math.min(...visibleChi.map((p) => p.startUtc.getTime())))
+          ),
+          endUtc: new Date(
+            Math.min(rangeEnd.getTime(), Math.max(...visibleChi.map((p) => p.endUtc.getTime())))
+          ),
+          sensitiveDegree: natalChi.longitude,
+          involvedBodies: ['chiron'],
+          weight: 9,
+          uncertain: false,
+        });
+        allPinsWithPadding.push(...pendingChi);
       }
     }
   }

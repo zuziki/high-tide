@@ -21,6 +21,87 @@ const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 const TROPICAL_YEAR_DAYS = 365.24219878;
 const J2000_MS = Date.UTC(2000, 0, 1, 12, 0, 0);
+const C_AU_PER_DAY = 173.144632674;
+const ROT_ECL_EQJ = Astronomy.Rotation_ECL_EQJ();
+
+// Osculating J2000 ecliptic orbital elements for 2060 Chiron (JPL Horizons, epoch JD 2461200.5)
+const CHIRON_EL = {
+  epochJD: 2461200.5,
+  a: 13.68426760850124,
+  e: 0.3797656311453571,
+  i: 6.930574468846328,
+  om: 209.2961258613147,
+  w: 339.2878326589729,
+  ma: 216.7198966018106,
+  n: 0.0194702593257484,
+};
+
+const CHIRON_PRE = (() => {
+  const om = CHIRON_EL.om * DEG2RAD;
+  const w = CHIRON_EL.w * DEG2RAD;
+  const inc = CHIRON_EL.i * DEG2RAD;
+  const cosO = Math.cos(om);
+  const sinO = Math.sin(om);
+  const cosW = Math.cos(w);
+  const sinW = Math.sin(w);
+  const cosI = Math.cos(inc);
+  const sinI = Math.sin(inc);
+  return {
+    sqrtOneMinusE2: Math.sqrt(1 - CHIRON_EL.e * CHIRON_EL.e),
+    Px: cosO * cosW - sinO * sinW * cosI,
+    Py: sinO * cosW + cosO * sinW * cosI,
+    Pz: sinW * sinI,
+    Qx: -cosO * sinW - sinO * cosW * cosI,
+    Qy: -sinO * sinW + cosO * cosW * cosI,
+    Qz: cosW * sinI,
+  };
+})();
+
+function solveKepler(Mrad: number, e: number): number {
+  let M = Mrad % (2 * Math.PI);
+  if (M > Math.PI) M -= 2 * Math.PI;
+  if (M < -Math.PI) M += 2 * Math.PI;
+  let E = M;
+  for (let i = 0; i < 18; i++) {
+    const dE = (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+    E -= dE;
+    if (Math.abs(dE) < 1e-11) break;
+  }
+  return E;
+}
+
+function chironHelioEqj(jd: number, time: Astronomy.AstroTime): Astronomy.Vector {
+  const Mdeg = CHIRON_EL.ma + CHIRON_EL.n * (jd - CHIRON_EL.epochJD);
+  const E = solveKepler(Mdeg * DEG2RAD, CHIRON_EL.e);
+  const xOrb = CHIRON_EL.a * (Math.cos(E) - CHIRON_EL.e);
+  const yOrb = CHIRON_EL.a * CHIRON_PRE.sqrtOneMinusE2 * Math.sin(E);
+  const xEcl = CHIRON_PRE.Px * xOrb + CHIRON_PRE.Qx * yOrb;
+  const yEcl = CHIRON_PRE.Py * xOrb + CHIRON_PRE.Qy * yOrb;
+  const zEcl = CHIRON_PRE.Pz * xOrb + CHIRON_PRE.Qz * yOrb;
+  return Astronomy.RotateVector(ROT_ECL_EQJ, new Astronomy.Vector(xEcl, yEcl, zEcl, time));
+}
+
+export function getChironTropicalLongitude(date: Date): number {
+  const jd = date.getTime() / 86_400_000 + 2440587.5;
+  const time = Astronomy.MakeTime(date);
+  const earthEqj = Astronomy.HelioVector(Astronomy.Body.Earth, time);
+
+  let helio = chironHelioEqj(jd, time);
+  const dx = helio.x - earthEqj.x;
+  const dy = helio.y - earthEqj.y;
+  const dz = helio.z - earthEqj.z;
+  const tau = Math.sqrt(dx * dx + dy * dy + dz * dz) / C_AU_PER_DAY;
+
+  helio = chironHelioEqj(jd - tau, time);
+  const geoEqj = new Astronomy.Vector(
+    helio.x - earthEqj.x,
+    helio.y - earthEqj.y,
+    helio.z - earthEqj.z,
+    time
+  );
+  const ect = Astronomy.RotateVector(Astronomy.Rotation_EQJ_ECT(time), geoEqj);
+  return normalizeDeg(Math.atan2(ect.y, ect.x) * RAD2DEG);
+}
 
 const ASTRO_BODY_MAP: Partial<Record<PlanetId, Astronomy.Body>> = {
   sun: Astronomy.Body.Sun,
@@ -89,13 +170,16 @@ export function getTrueNorthNodeTropical(date: Date): number {
 }
 
 /**
- * Tropical geocentric apparent ecliptic longitude of date (0..360) for any planet or lunar node.
+ * Tropical geocentric apparent ecliptic longitude of date (0..360) for any planet, Chiron, or lunar node.
  */
 export function getTropicalLongitude(
   planet: PlanetId,
   date: Date,
   nodeMode: 'true' | 'mean' = 'true'
 ): number {
+  if (planet === 'chiron') {
+    return getChironTropicalLongitude(date);
+  }
   if (planet === 'northNode') {
     return nodeMode === 'mean'
       ? getMeanNorthNodeTropical(date)
@@ -380,6 +464,7 @@ export function computeNatalChart(
     uranus: [],
     neptune: [],
     pluto: [],
+    chiron: [],
     northNode: [],
     southNode: [],
   };

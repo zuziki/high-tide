@@ -36,6 +36,7 @@ export const BODY_META: Record<
   uranus: { name: 'Uranus', abbr: 'Ura', glyph: '♅', isAngle: false, isLuminary: false, isOuter: true, isPersonal: false },
   neptune: { name: 'Neptune', abbr: 'Nep', glyph: '♆', isAngle: false, isLuminary: false, isOuter: true, isPersonal: false },
   pluto: { name: 'Pluto', abbr: 'Plu', glyph: '♇', isAngle: false, isLuminary: false, isOuter: true, isPersonal: false },
+  chiron: { name: 'Chiron', abbr: 'Chi', glyph: '⚷', isAngle: false, isLuminary: false, isOuter: true, isPersonal: false },
   northNode: { name: 'North Node', abbr: 'NN', glyph: '☊', isAngle: false, isLuminary: false, isOuter: true, isPersonal: false },
   southNode: { name: 'South Node', abbr: 'SN', glyph: '☋', isAngle: false, isLuminary: false, isOuter: true, isPersonal: false },
   asc: { name: 'Ascendant', abbr: 'ASC', glyph: 'Asc', isAngle: true, isLuminary: false, isOuter: false, isPersonal: true },
@@ -55,6 +56,7 @@ export const PLANET_IDS: PlanetId[] = [
   'uranus',
   'neptune',
   'pluto',
+  'chiron',
   'northNode',
   'southNode',
 ];
