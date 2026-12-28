@@ -387,7 +387,18 @@ export function TimelineView({
                         </button>
                       </div>
                     </div>
-                    <div className="band-title" title={band.title}>
+                    <div
+                      className="band-title"
+                      title={band.title}
+                      style={{ cursor: bandPins.length > 0 ? 'pointer' : 'default' }}
+                      onClick={() => {
+                        if (bandPins.length === 0) return;
+                        const top = [...bandPins].sort(
+                          (a, b) => b.weight - a.weight || a.tightestOrb - b.tightestOrb
+                        )[0];
+                        if (top) onSelectPin(top.id);
+                      }}
+                    >
                       {band.title}
                     </div>
                     {!isMuted && (
@@ -479,6 +490,7 @@ export function TimelineView({
                             className={`trigger-pin-btn ${isSelected ? 'is-selected' : ''}`}
                             style={{ left: `${exactPct}%` }}
                             onClick={() => onSelectPin(pin.id)}
+                            aria-label={`${pin.headline} (${exactStr})`}
                             title={`${pin.headline} · Peak ${exactStr} · Orb ${formatOrb(pin.tightestOrb)}${passTag ? ` · Pass ${passTag}` : ''}`}
                           >
                             <span

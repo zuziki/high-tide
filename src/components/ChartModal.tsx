@@ -119,6 +119,15 @@ export function ChartModal({
   const [importSummary, setImportSummary] = useState<ImportSummary | null>(null);
   const [importError, setImportError] = useState('');
   const [importResultMsg, setImportResultMsg] = useState('');
+  const [treatMidnightNoonUnknown, setTreatMidnightNoonUnknown] = useState(true);
+  const [mark5MinRounded, setMark5MinRounded] = useState(false);
+
+  const isMidnightOrNoon = (t: string) => t === '00:00' || t === '12:00';
+  const isFiveMinRounded = (t: string) => {
+    const m = t.match(/^\d{2}:(\d{2})$/);
+    if (!m) return false;
+    return parseInt(m[1], 10) % 5 === 0;
+  };
 
   // Debounced full worldwide GeoNames city search (async external sync only)
   useEffect(() => {
@@ -357,18 +366,70 @@ export function ChartModal({
 
   const commitImport = async () => {
     if (!importSummary || importSummary.charts.length === 0) return;
-    const tagged = importSummary.charts.map((c) => ({
-      ...c,
-      tags: importTag.trim()
-        ? Array.from(new Set([...c.tags, importTag.trim()]))
-        : c.tags,
-    }));
-    const { imported, duplicates } = await bulkImportCharts(tagged);
-    await onLibraryChanged(tagged[0]?.id);
+    const processed = importSummary.charts.map((c) => {
+      let nextCertainty: BirthTimeCertainty = c.certainty;
+      let nextTime = c.birthTime;
+
+      if (treatMidnightNoonUnknown && isMidnightOrNoon(c.birthTime) && c.roddenRating !== 'AA') {
+        nextCertainty = 'unknown';
+        nextTime = '';
+      } else if (
+        mark5MinRounded &&
+        nextCertainty === 'exact' &&
+        isFiveMinRounded(c.birthTime)
+      ) {
+        nextCertainty = 'rounded_5m';
+      }
+
+      return {
+        ...c,
+        birthTime: nextTime,
+        certainty: nextCertainty,
+        tags: importTag.trim()
+          ? Array.from(new Set([...c.tags, importTag.trim()]))
+          : c.tags,
+      };
+    });
+    const { imported, duplicates } = await bulkImportCharts(processed);
+    await onLibraryChanged(processed[0]?.id);
     setImportResultMsg(
       `Imported ${imported} chart(s) locally${duplicates > 0 ? ` · ${duplicates} duplicate(s) skipped` : ''}.`
     );
     setTab('library');
+  };
+
+  const cycleChartCertainty = async (chart: ChartRecord) => {
+    const order: BirthTimeCertainty[] = ['exact', 'rounded_5m', 'approx', 'unknown'];
+    const idx = order.indexOf(chart.certainty);
+    const next = order[(idx + 1) % order.length];
+    await saveChart({
+      ...chart,
+      certainty: next,
+      birthTime: next === 'unknown' ? '' : chart.birthTime || '12:00',
+    });
+    await onLibraryChanged();
+  };
+
+  const exactMidnightNoonCount = useMemo(
+    () =>
+      charts.filter(
+        (c) => c.certainty === 'exact' && isMidnightOrNoon(c.birthTime) && c.roddenRating !== 'AA'
+      ).length,
+    [charts]
+  );
+
+  const handleAutoFlagMidnightNoon = async () => {
+    let updated = 0;
+    for (const c of charts) {
+      if (c.certainty === 'exact' && isMidnightOrNoon(c.birthTime) && c.roddenRating !== 'AA') {
+        await saveChart({ ...c, certainty: 'unknown', birthTime: '' });
+        updated++;
+      }
+    }
+    if (updated > 0) {
+      await onLibraryChanged();
+      setBackupMsg(`Marked ${updated} chart(s) with 00:00 / 12:00 as Unknown birth time.`);
+    }
   };
 
   return (
@@ -493,7 +554,7 @@ export function ChartModal({
                 </div>
               )}
 
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                 {allTags.map((tag) => (
                   <button
                     key={tag}
@@ -504,6 +565,17 @@ export function ChartModal({
                     {tag}
                   </button>
                 ))}
+                {exactMidnightNoonCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn-pill-toggle active-solar"
+                    style={{ marginLeft: 'auto' }}
+                    onClick={handleAutoFlagMidnightNoon}
+                    title="Astro Gold requires entering 00:00 or 12:00 for untimed charts. Click to mark them Unknown."
+                  >
+                    Flag {exactMidnightNoonCount} × 00:00/12:00 as Unknown
+                  </button>
+                )}
               </div>
 
               <div className="library-list">
@@ -520,10 +592,16 @@ export function ChartModal({
                         <div style={{ minWidth: 0, flex: 1 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
                             <strong style={{ fontSize: 13.5 }}>{c.name}</strong>
-                            <span className={`badge ${cert.cls}`}>
+                            <button
+                              type="button"
+                              className={`badge ${cert.cls}`}
+                              style={{ border: 'none' }}
+                              onClick={() => cycleChartCertainty(c)}
+                              title="Click to cycle birth-time certainty (Exact → ±5m → Approx → Unknown)"
+                            >
                               {cert.warn && <AlertTriangle size={10} />}
                               {cert.label}
-                            </span>
+                            </button>
                             {c.tags.map((t) => (
                               <span key={t} className="badge badge-neutral">
                                 {t}
@@ -903,6 +981,43 @@ export function ChartModal({
                         : ''}
                     </div>
                   )}
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12 }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={treatMidnightNoonUnknown}
+                        onChange={(e) => setTreatMidnightNoonUnknown(e.target.checked)}
+                        style={{ accentColor: 'var(--accent-tide)' }}
+                      />
+                      <span>
+                        Treat <strong>00:00</strong> &amp; <strong>12:00</strong> as Unknown birth time (Astro Gold convention ·{' '}
+                        <span className="mono">
+                          {importSummary.charts.filter((c) => isMidnightOrNoon(c.birthTime)).length}
+                        </span>{' '}
+                        detected)
+                      </span>
+                    </label>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={mark5MinRounded}
+                        onChange={(e) => setMark5MinRounded(e.target.checked)}
+                        style={{ accentColor: 'var(--accent-tide)' }}
+                      />
+                      <span>
+                        Mark 5-minute increments (<code>:00/:05/:10…</code>) as <strong>Rounded (±5m)</strong> (
+                        <span className="mono">
+                          {
+                            importSummary.charts.filter(
+                              (c) => !isMidnightOrNoon(c.birthTime) && isFiveMinRounded(c.birthTime)
+                            ).length
+                          }
+                        </span>{' '}
+                        detected)
+                      </span>
+                    </label>
+                  </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <label htmlFor="import-tag-input" style={{ fontSize: 12, fontWeight: 500 }}>

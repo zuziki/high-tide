@@ -586,8 +586,12 @@ export function computeTimeline(
       const isGT = comp.patternKind === 'grand_trine';
       const maxOrb = isYod ? orbs.quincunx : isGT ? orbs.grandTrine : orbs.hardAspect;
 
-      // Custom composite orb evaluator: guarantees BOTH legs are inside tight orb simultaneously!
+      // Custom composite orb evaluator: guarantees BOTH legs are inside tight orb simultaneously
+      // AND scopes to this specific completion degree so opposite apexes never emit duplicates!
       const evalCompositeOrbFromLon = (lon: number): number => {
+        if (aspectOrb(lon, comp.degree, 0) > maxOrb + 4) {
+          return 99;
+        }
         if (isYod) {
           return Math.max(aspectOrb(lon, lonA, 150), aspectOrb(lon, lonB, 150));
         }

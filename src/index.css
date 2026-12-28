@@ -1001,10 +1001,15 @@ button {
   flex-direction: column;
   gap: 15px;
   overflow-y: auto;
+  position: sticky;
+  top: 54px;
+  max-height: calc(100vh - 54px);
 }
 
 @media (max-width: 1080px) {
   .inspector-pane {
+    position: static;
+    max-height: none;
     border-left: none;
     border-top: 1px solid var(--border-hairline);
   }
