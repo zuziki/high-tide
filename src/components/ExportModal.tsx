@@ -1,16 +1,39 @@
 import { useMemo, useState } from 'react';
-import { Calendar, Check, Download, Printer, Star, X } from 'lucide-react';
-import type { ChartRecord, EventAnnotation, TriggerPin } from '../types/astro';
+import {
+  Calendar,
+  CheckCheck,
+  Download,
+  Image as ImageIcon,
+  Printer,
+  RotateCcw,
+  Sparkles,
+  Star,
+  X,
+} from 'lucide-react';
+import type {
+  ChartRecord,
+  EventAnnotation,
+  HotspotBucket,
+  PassGroup,
+  ProfectionInfo,
+  SetupBand,
+  TriggerPin,
+} from '../types/astro';
 import { formatDegree, formatOrb } from '../lib/astro/constants';
 import { generateCuratedIcs, triggerDownload } from '../lib/export/ics';
+import { buildTimelineSvg, downloadTimelinePng } from '../lib/export/timelineSvg';
 
 interface ExportModalProps {
   chart: ChartRecord;
   year: number;
+  profection: ProfectionInfo;
+  bands: SetupBand[];
   allPins: TriggerPin[];
+  passGroups: PassGroup[];
+  hotspots: HotspotBucket[];
   annotations: Record<string, EventAnnotation>;
   onToggleStar: (pinId: string) => void;
-  onStarMany: (pinIds: string[]) => void;
+  onReplaceStarredForYear: (selectedPinIds: string[]) => void;
   onPrint: () => void;
   onClose: () => void;
 }
@@ -26,14 +49,27 @@ function shortDate(d: Date): string {
 export function ExportModal({
   chart,
   year,
+  profection,
+  bands,
   allPins,
+  passGroups,
+  hotspots,
   annotations,
   onToggleStar,
-  onStarMany,
+  onReplaceStarredForYear,
   onPrint,
   onClose,
 }: ExportModalProps) {
-  const [showUnstarred, setShowUnstarred] = useState(false);
+  const [showAllHits, setShowAllHits] = useState(false);
+  const [exportingImg, setExportingImg] = useState(false);
+
+  const nonMoonPins = useMemo(
+    () =>
+      [...allPins]
+        .filter((p) => !p.isFastMoonOnly)
+        .sort((a, b) => a.exactUtc.getTime() - b.exactUtc.getTime()),
+    [allPins]
+  );
 
   const starredPins = useMemo(
     () =>
@@ -45,22 +81,54 @@ export function ExportModal({
 
   const suggestedTopPins = useMemo(
     () =>
-      [...allPins]
-        .filter((p) => !p.isFastMoonOnly)
+      [...nonMoonPins]
         .sort((a, b) => b.weight - a.weight || a.tightestOrb - b.tightestOrb)
         .slice(0, 8),
-    [allPins]
+    [nonMoonPins]
   );
 
-  const listToDisplay = showUnstarred
-    ? [...allPins].filter((p) => !p.isFastMoonOnly).sort((a, b) => a.exactUtc.getTime() - b.exactUtc.getTime())
-    : starredPins;
+  const listToDisplay = showAllHits ? nonMoonPins : starredPins;
+  const slug =
+    chart.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'chart';
 
   const handleDownloadIcs = () => {
     if (starredPins.length === 0) return;
     const ics = generateCuratedIcs(chart, year, starredPins, annotations);
-    const slug = chart.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'chart';
     triggerDownload(`high-tide-${slug}-${year}.ics`, ics, 'text/calendar;charset=utf-8');
+  };
+
+  const buildVisualMarkup = () => {
+    // If user has starred specific pins, visualize those; otherwise visualize all active hits
+    const pinsForGraphic = starredPins.length > 0 ? starredPins : nonMoonPins;
+    return buildTimelineSvg({
+      chart,
+      year,
+      profection,
+      bands,
+      pins: pinsForGraphic,
+      passGroups,
+      hotspots,
+      annotations,
+      includeHeader: true,
+    });
+  };
+
+  const handleDownloadSvg = () => {
+    const svg = buildVisualMarkup();
+    triggerDownload(`high-tide-${slug}-${year}-timeline.svg`, svg, 'image/svg+xml;charset=utf-8');
+  };
+
+  const handleDownloadPng = async () => {
+    setExportingImg(true);
+    try {
+      const svg = buildVisualMarkup();
+      await downloadTimelinePng(svg, `high-tide-${slug}-${year}-timeline.png`);
+    } finally {
+      setExportingImg(false);
+    }
   };
 
   return (
@@ -75,10 +143,10 @@ export function ExportModal({
         <div className="modal-header">
           <div>
             <h2 id="export-modal-title" className="modal-title">
-              Curated Calendar Export · {year}
+              Export &amp; Consultation Handouts · {year}
             </h2>
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-              Exports clean all-day orb windows (no 3:14 AM alerts) with exact UTC/local peaks, pass #, release points &amp; notes.
+              Curate windows for all-day `.ics` calendars, color visual timeline images (`.png` / `.svg`), or printable PDF sheets.
             </span>
           </div>
           <button type="button" className="btn btn-icon" onClick={onClose} aria-label="Close">
@@ -87,20 +155,51 @@ export function ExportModal({
         </div>
 
         <div className="modal-body">
+          {/* Quick Bulk Selection Controls */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
               <span className="badge badge-solar mono">
                 <Star size={11} fill="currentColor" />
-                {starredPins.length} starred
+                {starredPins.length} / {nonMoonPins.length} selected
               </span>
-              {starredPins.length === 0 && suggestedTopPins.length > 0 && (
+
+              <button
+                id="select-peak-windows-btn"
+                type="button"
+                className="btn"
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                disabled={suggestedTopPins.length === 0}
+                onClick={() => onReplaceStarredForYear(suggestedTopPins.map((p) => p.id))}
+                title="Reset selection to only the top curated Peak Windows"
+              >
+                <Sparkles size={12} />
+                <span>Curated Peaks (Top {suggestedTopPins.length})</span>
+              </button>
+
+              <button
+                id="select-all-hits-btn"
+                type="button"
+                className="btn"
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                disabled={nonMoonPins.length === 0}
+                onClick={() => onReplaceStarredForYear(nonMoonPins.map((p) => p.id))}
+                title="Select every hit in this year for export"
+              >
+                <CheckCheck size={12} />
+                <span>Select All ({nonMoonPins.length})</span>
+              </button>
+
+              {starredPins.length > 0 && (
                 <button
+                  id="clear-starred-btn"
                   type="button"
                   className="btn"
-                  onClick={() => onStarMany(suggestedTopPins.map((p) => p.id))}
+                  style={{ padding: '4px 9px', fontSize: 12 }}
+                  onClick={() => onReplaceStarredForYear([])}
+                  title="Unstar all windows for this year"
                 >
-                  <Check size={13} />
-                  <span>Auto-Select Top {suggestedTopPins.length} Peak Windows</span>
+                  <RotateCcw size={12} />
+                  <span>Clear</span>
                 </button>
               )}
             </div>
@@ -108,20 +207,20 @@ export function ExportModal({
             <button
               type="button"
               className="btn-pill-toggle"
-              onClick={() => setShowUnstarred((s) => !s)}
+              onClick={() => setShowAllHits((s) => !s)}
             >
-              {showUnstarred ? 'Show Starred Only' : `Browse All ${year} Peaks (${allPins.filter((p) => !p.isFastMoonOnly).length})`}
+              {showAllHits ? 'Show Selected Only' : `Browse All Hits (${nonMoonPins.length})`}
             </button>
           </div>
 
           {listToDisplay.length === 0 ? (
-            <div className="empty-state" style={{ padding: '28px 16px' }}>
+            <div className="empty-state" style={{ padding: '24px 16px' }}>
               <Calendar size={22} style={{ color: 'var(--text-muted)' }} />
               <p style={{ margin: 0, fontWeight: 500, color: 'var(--text-primary)' }}>
-                No windows starred yet for {year}.
+                No windows selected yet for {year}.
               </p>
               <p style={{ margin: 0, fontSize: 12 }}>
-                Click any trigger pin on the timeline to star it, or click "Auto-Select Top Peak Windows" above.
+                Use <strong>Curated Peaks</strong> for the top 8 highlights, or <strong>Select All</strong> to export every hit.
               </p>
             </div>
           ) : (
@@ -166,6 +265,49 @@ export function ExportModal({
               })}
             </div>
           )}
+
+          {/* Color Visual Timeline Export Bar */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+              padding: '10px 12px',
+              borderRadius: 'var(--radius-md)',
+              border: '1px solid var(--border-hairline)',
+              background: 'var(--bg-elevated)',
+            }}
+          >
+            <div style={{ fontSize: 12 }}>
+              <strong>Color Visual Timeline</strong>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                Exports the dual-layer Gantt chart in full observatory color ({starredPins.length > 0 ? `${starredPins.length} selected pins` : `all ${nonMoonPins.length} active pins`}).
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                id="download-timeline-png-btn"
+                type="button"
+                className="btn"
+                disabled={exportingImg}
+                onClick={handleDownloadPng}
+              >
+                <ImageIcon size={13} />
+                <span>{exportingImg ? 'Rendering…' : 'Download Color PNG'}</span>
+              </button>
+              <button
+                id="download-timeline-svg-btn"
+                type="button"
+                className="btn"
+                onClick={handleDownloadSvg}
+              >
+                <Download size={13} />
+                <span>Vector SVG</span>
+              </button>
+            </div>
+          </div>
         </div>
 
         <div className="modal-footer">
@@ -178,7 +320,7 @@ export function ExportModal({
             }}
           >
             <Printer size={14} />
-            <span>Print Year Ahead Sheet</span>
+            <span>Print Color Sheet (Timeline + Table)</span>
           </button>
 
           <button

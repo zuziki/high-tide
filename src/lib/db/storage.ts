@@ -91,7 +91,8 @@ export async function initializeLibrary(): Promise<ChartRecord[]> {
   if (count === 0) {
     await db.charts.bulkPut(STARTER_CHARTS);
   }
-  return db.charts.orderBy('updatedAt').reverse().toArray();
+  const all = await db.charts.toArray();
+  return all.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
 }
 
 export async function saveChart(chart: ChartRecord): Promise<void> {

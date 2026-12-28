@@ -895,14 +895,27 @@ export function computeTimeline(
           windowEndMs: echoEndMs,
           onHit: (planet, win, trigLon, isRx) => {
             const pName = BODY_META[planet].name;
+            const ecDateStr = ec.peakUtc.toISOString().slice(0, 10);
+            const natalTargetList = hits
+              .slice(0, 2)
+              .map(
+                (h) =>
+                  `${ASPECT_NAMES[h.aspectDeg].glyph} Natal ${
+                    h.sp.bodyId ? BODY_META[h.sp.bodyId].name : h.sp.label
+                  }`
+              )
+              .join(', ');
+            const shortNatal = primaryHit.sp.bodyId
+              ? `${ASPECT_NAMES[primaryHit.aspectDeg].glyph} ${BODY_META[primaryHit.sp.bodyId].abbr}`
+              : 'Eclipse°';
             allPinsWithPadding.push({
               id: makePinId([bandId, 'echo', planet, asp, Math.round(win.exactMs / DAY_MS)]),
               bandId,
               groupKey: `${bandId}::echo::${planet}::${asp}`,
               category: 'eclipse_echo_trigger',
               eclipseKind: ec.kind,
-              headline: `Transiting ${pName} ${ASPECT_NAMES[asp].name.toLowerCase()} ${eclipseShortBadge(ec.kind)} degree (${formatDegree(ec.degree)})`,
-              shortLabel: `${BODY_META[planet].glyph} ${ASPECT_NAMES[asp].glyph} Eclipse°`,
+              headline: `Transiting ${pName} ${ASPECT_NAMES[asp].name.toLowerCase()} ${ecDateStr} ${eclipseShortBadge(ec.kind)} degree (${formatDegree(ec.degree)}) · activates ${natalTargetList}`,
+              shortLabel: `${BODY_META[planet].glyph} ${ASPECT_NAMES[asp].glyph} Ec° (${shortNatal})`,
               triggerBody: planet,
               targetBody: primaryHit.sp.bodyId,
               aspectDeg: asp,
@@ -917,7 +930,7 @@ export function computeTimeline(
               weight: planet === 'mars' ? 9 : 7,
               uncertain: primaryHit.sp.uncertain,
               houseContext: primaryHit.sp.bodyId
-                ? describeBodyContext(natal, primaryHit.sp.bodyId)
+                ? `Natal ${BODY_META[primaryHit.sp.bodyId].name} · ${describeBodyContext(natal, primaryHit.sp.bodyId)}`
                 : '',
               involvedBodies: Array.from(
                 new Set<BodyId>([
@@ -927,8 +940,14 @@ export function computeTimeline(
               ),
               isFastMoonOnly: false,
               legDetails: [
-                `Latent eclipse from ${ec.peakUtc.toISOString().slice(0, 10)} (${formatDegree(ec.degree)})`,
-                `${pName} ${ASPECT_NAMES[asp].name.toLowerCase()} orb: ${formatOrb(win.tightestOrb)}`,
+                `Prior eclipse: ${ecDateStr} ${eclipseShortBadge(ec.kind)} at ${formatDegree(ec.degree)}`,
+                ...hits.map(
+                  (h) =>
+                    `Natal hit: Eclipse ${ASPECT_NAMES[h.aspectDeg].name.toLowerCase()} Natal ${
+                      h.sp.bodyId ? BODY_META[h.sp.bodyId].name : h.sp.label
+                    } (${formatDegree(h.sp.degree)}, orb ${formatOrb(h.orb)})`
+                ),
+                `Echo trigger: ${pName} ${ASPECT_NAMES[asp].name.toLowerCase()} to eclipse degree (orb ${formatOrb(win.tightestOrb)})`,
               ],
             });
           },

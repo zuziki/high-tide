@@ -20,6 +20,7 @@ import {
   roddenToCertainty,
 } from '../importers';
 import { generateCuratedIcs } from '../export/ics';
+import { buildTimelineSvg } from '../export/timelineSvg';
 import { STARTER_CHARTS } from '../db/storage';
 import type { NatalChartData } from '../../types/astro';
 
@@ -143,6 +144,21 @@ describe('High Tide Astrological Engine', () => {
     expect(ics).toContain('BEGIN:VCALENDAR');
     expect(ics).toContain('DTSTART;VALUE=DATE:');
     expect(ics).toContain('END:VCALENDAR');
+
+    // Verify self-contained color visual timeline SVG export
+    const svg = buildTimelineSvg({
+      chart: frida,
+      year: 2026,
+      profection: result.profection,
+      bands: result.bands,
+      pins: result.pins,
+      passGroups: result.passGroups,
+      hotspots: result.hotspots,
+      annotations: {},
+    });
+    expect(svg).toContain('<svg');
+    expect(svg).toContain('High Tide');
+    expect(svg).toContain('</svg>');
   });
 });
 

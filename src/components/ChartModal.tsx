@@ -157,16 +157,18 @@ export function ChartModal({
 
   const filteredCharts = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return charts.filter((c) => {
-      if (selectedTag !== 'All' && !c.tags.includes(selectedTag)) return false;
-      if (!q) return true;
-      return (
-        c.name.toLowerCase().includes(q) ||
-        c.city.toLowerCase().includes(q) ||
-        c.birthDate.includes(q) ||
-        c.tags.some((t) => t.toLowerCase().includes(q))
-      );
-    });
+    return charts
+      .filter((c) => {
+        if (selectedTag !== 'All' && !c.tags.includes(selectedTag)) return false;
+        if (!q) return true;
+        return (
+          c.name.toLowerCase().includes(q) ||
+          c.city.toLowerCase().includes(q) ||
+          c.birthDate.includes(q) ||
+          c.tags.some((t) => t.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   }, [charts, query, selectedTag]);
 
   const startEditChart = (chart: ChartRecord) => {

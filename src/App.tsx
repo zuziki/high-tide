@@ -290,6 +290,26 @@ export function App() {
     [activeChart.id]
   );
 
+  const handleReplaceStarredForYear = useCallback(
+    async (selectedPinIds: string[]) => {
+      const selectedSet = new Set(selectedPinIds);
+      const updates: Record<string, EventAnnotation> = {};
+      for (const pin of timeline.pins) {
+        const shouldStar = selectedSet.has(pin.id);
+        const currentlyStarred = Boolean(annotations[pin.id]?.starred);
+        if (shouldStar !== currentlyStarred) {
+          updates[pin.id] = await upsertAnnotation(activeChart.id, pin.id, {
+            starred: shouldStar,
+          });
+        }
+      }
+      if (Object.keys(updates).length > 0) {
+        setAnnotations((prev) => ({ ...prev, ...updates }));
+      }
+    },
+    [activeChart.id, timeline.pins, annotations]
+  );
+
   const handleSaveNote = useCallback(
     async (pinId: string, note: string) => {
       const updated = await upsertAnnotation(activeChart.id, pinId, { note });
@@ -382,12 +402,15 @@ export function App() {
         />
       </div>
 
-      {/* Crisp 1-Page @media print Consultation Sheet */}
+      {/* Crisp Color @media print Consultation Sheet (Visual Timeline + Table) */}
       <PrintSheet
         natal={timeline.natal}
         year={year}
         profection={timeline.profection}
+        bands={timeline.bands}
         pins={filteredPins}
+        passGroups={timeline.passGroups}
+        hotspots={filteredHotspots}
         annotations={annotations}
       />
 
@@ -409,10 +432,14 @@ export function App() {
         <ExportModal
           chart={activeChart}
           year={year}
+          profection={timeline.profection}
+          bands={timeline.bands}
           allPins={timeline.pins}
+          passGroups={timeline.passGroups}
+          hotspots={filteredHotspots}
           annotations={annotations}
           onToggleStar={handleToggleStar}
-          onStarMany={handleStarMany}
+          onReplaceStarredForYear={handleReplaceStarredForYear}
           onPrint={() => window.print()}
           onClose={() => setShowExportModal(false)}
         />
