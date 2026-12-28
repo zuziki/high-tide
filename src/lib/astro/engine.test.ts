@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_CALC_SETTINGS,
+  ORB_PRESETS,
+  angularDistance,
+} from './constants';
+import {
+  computeAnnualProfection,
+  computeNatalChart,
+  getPlanetLongitude,
+} from './ephemeris';
+import { scanEclipses } from './eclipses';
+import { detectNatalPatterns } from './patterns';
+import { computeTimeline } from './timeline';
+import {
+  inspectCsv,
+  parseAafDatabase,
+  parseCsvWithMapping,
+  roddenToCertainty,
+} from '../importers';
+import { generateCuratedIcs } from '../export/ics';
+import { STARTER_CHARTS } from '../db/storage';
+import type { NatalChartData } from '../../types/astro';
+
+describe('High Tide Astrological Engine', () => {
+  it('computes accurate tropical longitudes of date (2026 June Solstice Sun at 90°)', () => {
+    const solstice = new Date('2026-06-21T08:24:00Z');
+    const sunLon = getPlanetLongitude('sun', solstice, DEFAULT_CALC_SETTINGS);
+    expect(angularDistance(sunLon, 90)).toBeLessThan(0.05);
+  });
+
+  it('applies Sidereal Lahiri offset (~24.2° in 2026) and distinguishes True vs Mean Node', () => {
+    const dt = new Date('2026-03-15T12:00:00Z');
+    const trop = getPlanetLongitude('sun', dt, DEFAULT_CALC_SETTINGS);
+    const sid = getPlanetLongitude('sun', dt, {
+      ...DEFAULT_CALC_SETTINGS,
+      zodiac: 'sidereal',
+      ayanamsha: 'lahiri',
+    });
+    const diff = angularDistance(trop, sid);
+    expect(diff).toBeGreaterThan(23.8);
+    expect(diff).toBeLessThan(24.6);
+
+    const trueNode = getPlanetLongitude('northNode', dt, {
+      ...DEFAULT_CALC_SETTINGS,
+      nodeMode: 'true',
+    });
+    const meanNode = getPlanetLongitude('northNode', dt, {
+      ...DEFAULT_CALC_SETTINGS,
+      nodeMode: 'mean',
+    });
+    expect(angularDistance(trueNode, meanNode)).toBeLessThan(2.5);
+  });
+
+  it('computes Carl Jung natal Sun (~3° Leo) and Aquarius Ascendant accurately', () => {
+    const jung = STARTER_CHARTS.find((c) => c.id === 'sample-carl-jung')!;
+    const natal = computeNatalChart(jung, DEFAULT_CALC_SETTINGS);
+    // Sun ~ 3° Leo = 123°
+    expect(natal.bodies.sun.longitude).toBeGreaterThan(122);
+    expect(natal.bodies.sun.longitude).toBeLessThan(125);
+    // Ascendant in Aquarius (300..330)
+    expect(natal.bodies.asc.signIndex).toBe(10);
+    expect(natal.chartRuler).toBe('saturn');
+  });
+
+  it('detects Yod, automatic Boomerang release point, and T-Square empty leg', () => {
+    const jung = STARTER_CHARTS[1];
+    const baseNatal = computeNatalChart(jung, DEFAULT_CALC_SETTINGS);
+
+    // Construct synthetic chart with an exact Yod + occupied release (Boomerang) & T-Square
+    const mockNatal: NatalChartData = {
+      ...baseNatal,
+      bodies: {
+        ...baseNatal.bodies,
+        // Yod base: Sun 10° Aries (10°), Venus 10° Gemini (70°) -> Apex Mars 10° Scorpio (220°), Release Saturn 10° Taurus (40°) -> Boomerang!
+        sun: { ...baseNatal.bodies.sun, longitude: 10 },
+        venus: { ...baseNatal.bodies.venus, longitude: 70 },
+        mars: { ...baseNatal.bodies.mars, longitude: 220 },
+        saturn: { ...baseNatal.bodies.saturn, longitude: 40 },
+        // T-Square: Jupiter 15° Cancer (105°) opp Pluto 15° Cap (285°), apex Moon 15° Libra (195°) -> empty leg 15° Aries (15°)
+        jupiter: { ...baseNatal.bodies.jupiter, longitude: 105 },
+        pluto: { ...baseNatal.bodies.pluto, longitude: 285 },
+        moon: { ...baseNatal.bodies.moon, longitude: 195 },
+        mercury: { ...baseNatal.bodies.mercury, longitude: 145 },
+        uranus: { ...baseNatal.bodies.uranus, longitude: 325 },
+        neptune: { ...baseNatal.bodies.neptune, longitude: 255 },
+        asc: { ...baseNatal.bodies.asc, longitude: 165 },
+        mc: { ...baseNatal.bodies.mc, longitude: 78 },
+      },
+    };
+
+    const patterns = detectNatalPatterns(mockNatal, ORB_PRESETS.standard, false);
+    const boomerang = patterns.find((p) => p.kind === 'boomerang');
+    expect(boomerang).toBeDefined();
+    expect(boomerang?.apex).toBe('mars');
+    expect(boomerang?.occupiedRelease).toBe('saturn');
+    expect(angularDistance(boomerang!.releaseDegree!, 40)).toBeLessThan(0.1);
+
+    const tsq = patterns.find((p) => p.kind === 't_square');
+    expect(tsq).toBeDefined();
+    expect(tsq?.apex).toBe('moon');
+    expect(angularDistance(tsq!.releaseDegree!, 15)).toBeLessThan(0.1);
+  });
+
+  it('scans 2026 Solar and Lunar eclipses accurately', () => {
+    const eclipses = scanEclipses(
+      new Date('2026-01-01T00:00:00Z'),
+      new Date('2026-12-31T23:59:59Z'),
+      DEFAULT_CALC_SETTINGS
+    );
+    // 2026 has 4 eclipses (Feb Annular Solar, Mar Total Lunar, Aug Total Solar, Aug Partial Lunar)
+    expect(eclipses.length).toBe(4);
+    expect(eclipses.some((e) => e.kind === 'solar_total')).toBe(true);
+    expect(eclipses.some((e) => e.kind === 'lunar_total')).toBe(true);
+  });
+
+  it('runs a full-year dynamic timeline scan cleanly with Annual Profection and hotspot convergence', () => {
+    const frida = STARTER_CHARTS[0];
+    const t0 = performance.now();
+    const result = computeTimeline(frida, {
+      year: 2026,
+      orbs: ORB_PRESETS.standard,
+      settings: DEFAULT_CALC_SETTINGS,
+      includeGrandTrine: false,
+      includeProgressions: true,
+      includeEclipses: true,
+      includeStations: true,
+      includeTransitingMoon: false,
+    });
+    const elapsed = performance.now() - t0;
+
+    expect(elapsed).toBeLessThan(1500);
+    expect(result.bands.length).toBeGreaterThan(0);
+    expect(result.pins.length).toBeGreaterThan(0);
+    expect(result.hotspots.length).toBeGreaterThan(45);
+
+    const prof = computeAnnualProfection(result.natal, 2026);
+    expect(prof.activeLords.length).toBeGreaterThanOrEqual(1);
+
+    // Verify curated .ics output format (all-day VALUE=DATE events)
+    const ics = generateCuratedIcs(frida, 2026, result.pins.slice(0, 3), {});
+    expect(ics).toContain('BEGIN:VCALENDAR');
+    expect(ics).toContain('DTSTART;VALUE=DATE:');
+    expect(ics).toContain('END:VCALENDAR');
+  });
+});
+
+describe('Importers & Rodden Rating Mapping', () => {
+  it('maps Rodden Ratings AA/A -> exact, B -> approx, C/DD/X -> unknown', () => {
+    expect(roddenToCertainty('AA', true).certainty).toBe('exact');
+    expect(roddenToCertainty('A', true).certainty).toBe('exact');
+    expect(roddenToCertainty('B', true).certainty).toBe('approx');
+    expect(roddenToCertainty('C', true).certainty).toBe('unknown');
+    expect(roddenToCertainty('DD', true).certainty).toBe('unknown');
+    expect(roddenToCertainty('X', false).certainty).toBe('unknown');
+  });
+
+  it('parses CSV databases with auto column detection and AAF files', () => {
+    const csv = `Name,Birth Date,Birth Time,City,Rodden
+Ada Lovelace,1815-12-10,13:00,London,B
+Marie Curie,1867-11-07,12:00,Warsaw,AA`;
+
+    const preview = inspectCsv(csv);
+    expect(preview.suggestedMapping.name).toBe('Name');
+    expect(preview.suggestedMapping.roddenRating).toBe('Rodden');
+
+    const res = parseCsvWithMapping(csv, preview.suggestedMapping, 'Scientists');
+    expect(res.charts).toHaveLength(2);
+    expect(res.charts[0].certainty).toBe('approx');
+    expect(res.charts[1].certainty).toBe('exact');
+
+    const aaf = `#A93:Jung,Carl,m,26.07.1875,19:32,Kesswil,Switzerland
+#B93:2406096.27,47n36,09e19,1h00,0
+#SRC:AA Birth certificate`;
+    const aafRes = parseAafDatabase(aaf);
+    expect(aafRes.charts).toHaveLength(1);
+    expect(aafRes.charts[0].name).toBe('Carl Jung');
+    expect(aafRes.charts[0].birthDate).toBe('1875-07-26');
+    expect(aafRes.charts[0].certainty).toBe('exact');
+    expect(aafRes.charts[0].roddenRating).toBe('AA');
+  });
+});
